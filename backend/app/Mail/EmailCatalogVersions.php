@@ -21,6 +21,7 @@ final class EmailCatalogVersions
         'admin_disk_space' => ['97d732f37dcb8dccb50e6a3b7ac8a441af9b3839a983ba718af15a697a0717cf'],
         'admin_service_down' => ['f7e15ecda5169a027feefa9cdc340c5d9c87e3bfd76e5ca444e725f6a6f1a69e'],
         'admin_failed_signins' => ['81a0809d89f42bbf9db08aabe76185d8e5f81862892731b35522aeacdf54dece'],
+        'admin_panel_turnstile_off' => ['8d577d4852749ac963450fcc041a4e09c860c0eb9eea9eee003db5ab91c1e3e4'],
         'admin_ad_ending' => ['810a338e454b4f2591c1afcf127207b14589bb4cc47c181b6c9e931e365d7454'],
         'admin_weekly_digest' => ['f5968d254ea52e152438c19fae4a1bae26a889be239c09d738688cd3face1db1'],
         'booking_received' => ['8693e64bf6666e395100b033521d10f8e839934d3a47912ca8b4d64f33207f68', '873ca7b03ba56fbf52caed3bcc1544d0a2673a0a12869b86a1cbebc132d97ccc'],

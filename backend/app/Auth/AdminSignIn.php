@@ -6,6 +6,7 @@ use App\Mail\AdminLoginCode;
 use App\Mail\SystemMail;
 use App\Models\User;
 use App\Support\TrackingHash;
+use App\Support\Turnstile;
 use Filament\Facades\Filament;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -34,13 +35,25 @@ final class AdminSignIn
     /**
      * Step 1. Returns null when the visitor moves on to the code page (whatever the outcome), or the
      * number of seconds to wait when too many attempts were made.
+     *
+     * The Turnstile challenge (24.10) is checked after the limits, so a refused request never reaches Cloudflare, and
+     * before the account is looked at, so its answer says nothing about the account. A failed challenge counts against
+     * the limits like a wrong password, is recorded, and throws ChallengeFailed: the visitor stays on the page.
+     *
+     * @throws ChallengeFailed
      */
-    public function begin(string $email, #[\SensitiveParameter] string $password): ?int
+    public function begin(string $email, #[\SensitiveParameter] string $password, ?string $challenge = null): ?int
     {
         $email = Str::lower(trim($email));
 
         if (($wait = $this->throttle($email)) !== null) {
             return $wait;
+        }
+
+        if (! Turnstile::panelPasses($challenge, request()->ip())) {
+            $this->attempts->record($email, null, LoginAttempts::TURNSTILE);
+
+            throw new ChallengeFailed('The sign-in challenge was not passed.');
         }
 
         $userId = app(Timebox::class)->call(function () use ($email, $password): ?int {
@@ -255,8 +268,12 @@ final class AdminSignIn
         }
 
         if ($wait > 0) {
-            // One row per minute is enough evidence; a flood of refused requests must not flood the table.
-            if (RateLimiter::attempt('admin-signin:logged:'.$pair, 1, fn () => true, 60)) {
+            // A flood of refused requests must not flood the table (decision B): once the IP's limit is used up nothing is
+            // written at all; before that, one row a minute per e-mail + IP, and that row counts against the IP's limit too.
+            // So one IP writes at most attempts_per_ip_hour rows an hour, whatever it sends.
+            [$ipKey, $ipMax] = $limits[2];
+            if (! RateLimiter::tooManyAttempts($ipKey, $ipMax) && RateLimiter::attempt('admin-signin:logged:'.$pair, 1, fn () => true, 60)) {
+                RateLimiter::hit($ipKey, 3600);
                 $this->attempts->record($email, null, LoginAttempts::THROTTLED);
             }
 

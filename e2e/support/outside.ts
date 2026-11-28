@@ -25,9 +25,13 @@ export type FakeOutside = {
 
 /**
  * A stand-in for Brevo's API v3 and Cloudflare Turnstile's siteverify, shaped like the real answers. Turnstile: a token
- * "pass:<action>" is solved for that form on raqam.test; "elsewhere:<action>" is solved on another site; anything
- * else is refused. The application under test never reaches either real service.
+ * "pass:<action>" is solved for that form on raqam.test; "elsewhere:<action>" is solved on another site; the token
+ * Cloudflare's real widget gives with its always-passing test site key is solved for the panel's sign-in on raqam.test
+ * (siteverify itself would answer it with no action); anything else is refused. The application under test never reaches either real service.
  */
+/** What Cloudflare's widget gives the browser with a test site key (1x00000000000000000000AA). */
+export const CLOUDFLARE_TEST_TOKEN = 'XXXX.DUMMY.TOKEN.XXXX';
+
 export async function startFakeOutside(): Promise<FakeOutside> {
     const requests: OutsideRequest[] = [];
     const answers: OutsideAnswers = { contacts: {}, campaign: { status: 'draft', delivered: 0, uniqueViews: 0, uniqueClicks: 0 }, brevoStatus: 200 };
@@ -43,6 +47,9 @@ export async function startFakeOutside(): Promise<FakeOutside> {
 
             if (url.pathname === '/turnstile/siteverify') {
                 const token = new URLSearchParams(body).get('response') ?? '';
+                if (token === CLOUDFLARE_TEST_TOKEN) {
+                    return json(200, { success: true, action: 'admin-login', hostname: 'raqam.test', 'error-codes': [] });
+                }
                 const [kind, action] = token.split(':');
                 if (kind === 'pass' || kind === 'elsewhere') {
                     return json(200, { success: true, action, hostname: kind === 'pass' ? 'raqam.test' : 'evil.test', 'error-codes': [] });

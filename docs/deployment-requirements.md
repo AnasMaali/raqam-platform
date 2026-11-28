@@ -5,11 +5,22 @@ Things the production image and server must provide. The application checks some
 
 ## Mandatory before launch (not optional)
 
-These two belong to deployment, but the site must not go live without them (decision 2026-10-25):
+These two belong to deployment, but the site must not go live without them (decision 2026-10-25). Both are built; what
+remains is setting them at deploy:
 
-1. **Turnstile on the admin sign-in** (24.9). The public forms already check Turnstile on the server; the panel's sign-in
-   must too, so a script that knows the admin e-mail cannot try passwords or lock the account (today the limits are 5 a
-   minute per address and e-mail, 20 an hour per e-mail, 30 an hour per address).
+1. **Turnstile on the admin sign-in** (24.9), built. The sign-in page shows Cloudflare's widget (action `admin-login`);
+   the server asks siteverify after the limits and before the account is looked at, and refuses unless Cloudflare says it
+   was solved for that action on the panel's host. Any failure to ask Cloudflare refuses (fails closed). A refusal keeps
+   the visitor on the page with a general message, counts against the limits like a wrong password, and is a
+   `login_attempts` row (`turnstile`). One address writes at most its hourly limit of rows (30): once that is used up,
+   nothing more is written. Cloudflare's script and frame are allowed in the content security policy of the sign-in
+   page only; every other page keeps `frame-src 'none'`.
+   - **Set at deploy:** a separate Turnstile widget for the panel, limited to the panel's host:
+     `TURNSTILE_PANEL_SITE_KEY`, `TURNSTILE_PANEL_SECRET` (not the site's secret), `TURNSTILE_PANEL_HOSTNAMES` (the
+     panel's host). Production refuses to start without them, with the site's secret, or with Cloudflare's test keys.
+   - **Break glass:** `TURNSTILE_PANEL_OFF=1` lets the sign-in work without the widget (for example, Cloudflare's widget
+     down). While it is set, `auth:panel-turnstile` (hourly) alerts the admins once a day by bell and e-mail, and the
+     audit log records when it was set and taken off. Take it off as soon as it is no longer needed.
 2. **Trusted proxies: Cloudflare's ranges and the local reverse proxy** (24.2), built. The chain is visitor -> Cloudflare ->
    Caddy -> PHP. `App\Http\Middleware\TrustedProxies` believes forwarding headers only from `TRUSTED_LOCAL_PROXIES`
    (Caddy's address or its docker network; empty = `127.0.0.1,::1`; never `*`, never wider than a /16 or an IPv6 /48:
@@ -127,7 +138,8 @@ security policy"). It is written when the site is built, so the build must see t
   to the log) and on `/api/chat`. The routes check sizes and types, but not how often an address calls them.
 - **Turnstile, checked by hand on staging** once with the real site key: the tests stand in for Turnstile's script, so
   only a real browser on staging shows that the widget draws, passes, and leaves no "Refused to…" line in the console
-  (contact form and newsletter).
+  (contact form and newsletter). The panel's sign-in runs Cloudflare's real widget with its test keys in the browser
+  tests; on staging, sign in once with the panel's real keys.
 - **Watch the reports after each deploy**: lines starting with `[csp]` in the website's log name the directive, the
   blocked address and the page (no query, no visitor data). A new kind of line after a deploy is a page that needs a
   source added to the policy, or something the policy is right to block.

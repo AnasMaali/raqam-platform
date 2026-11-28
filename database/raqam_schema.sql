@@ -249,7 +249,7 @@ CREATE TABLE login_attempts (
   user_id         bigint REFERENCES users (id) ON DELETE SET NULL,
   succeeded       boolean     NOT NULL,
   failure_reason  varchar(16)
-                  CHECK (failure_reason IN ('bad_credentials', 'bad_code', 'expired_code', 'throttled', 'inactive')),
+                  CHECK (failure_reason IN ('bad_credentials', 'bad_code', 'expired_code', 'throttled', 'inactive', 'turnstile')),
   device_hash     sha256_hex,
   ip_hash         sha256_hex,
   attempted_at    timestamptz NOT NULL DEFAULT now(),

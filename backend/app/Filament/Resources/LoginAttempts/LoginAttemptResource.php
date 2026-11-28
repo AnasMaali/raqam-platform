@@ -51,6 +51,7 @@ class LoginAttemptResource extends Resource
         'expired_code' => 'رمز منتهٍ',
         'throttled' => 'محاولات كثيرة، رُفضت',
         'inactive' => 'حساب غير فعّال',
+        'turnstile' => 'لم يجتز تحقق Turnstile',
     ];
 
     public static function canCreate(): bool
@@ -84,7 +85,7 @@ class LoginAttemptResource extends Resource
                 TextColumn::make('email')->label('البريد')->searchable()->extraAttributes(['dir' => 'ltr']),
                 TextColumn::make('succeeded')->label('النتيجة')->badge()
                     ->state(fn (LoginAttempt $r) => $r->succeeded ? 'نجح' : (self::REASONS[$r->failure_reason] ?? 'فشل'))
-                    ->color(fn (LoginAttempt $r) => $r->succeeded ? 'success' : ($r->failure_reason === 'throttled' ? 'warning' : 'danger')),
+                    ->color(fn (LoginAttempt $r) => $r->succeeded ? 'success' : (in_array($r->failure_reason, ['throttled', 'turnstile'], true) ? 'warning' : 'danger')),
                 TextColumn::make('device_agent')->label('الجهاز')
                     ->state(fn (LoginAttempt $r) => AuditLogResource::device($r->device_agent) ?? ($r->device_hash === null ? 'جهاز غير معروف' : 'جهاز لم يُعتمد بعد')),
                 TextColumn::make('ip_hash')->label('بصمة العنوان')->limit(12)->placeholder('—')->extraAttributes(['dir' => 'ltr'])->toggleable(),

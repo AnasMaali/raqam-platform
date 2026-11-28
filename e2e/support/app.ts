@@ -118,6 +118,11 @@ function laravelEnv(db: string, prefix: string, storage: string, port: number, e
         TURNSTILE_SECRET_KEY: '',
         TURNSTILE_VERIFY_URL: 'http://127.0.0.1:9',
         TURNSTILE_HOSTNAMES: '',
+        // The panel's own widget is off unless a test sets its keys (panel-turnstile.spec.ts).
+        TURNSTILE_PANEL_SITE_KEY: '',
+        TURNSTILE_PANEL_SECRET: '',
+        TURNSTILE_PANEL_HOSTNAMES: '',
+        TURNSTILE_PANEL_OFF: '',
         BREVO_API_KEY: '',
         BREVO_LIST_ID: '',
         BREVO_API_BASE: 'http://127.0.0.1:9',

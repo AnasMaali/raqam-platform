@@ -32,6 +32,7 @@ final class AuditFieldNames
         'status' => 'الحالة',
         'sort_order' => 'الترتيب',
         'is_active' => 'مفعّل',
+        'panel_turnstile' => 'تحقق Turnstile على دخول اللوحة',
         'is_enabled' => 'مفعّل',
         'is_visible' => 'ظاهر',
         'is_published' => 'منشور',

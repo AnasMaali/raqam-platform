@@ -56,6 +56,10 @@
         <env name="NIGHTWATCH_ENABLED" value="false"/>
         <!-- Outside services stay off unless a test switches them on with a stand-in. -->
         <server name="TURNSTILE_SECRET_KEY" value="" force="true"/>
+        <server name="TURNSTILE_PANEL_SITE_KEY" value="" force="true"/>
+        <server name="TURNSTILE_PANEL_SECRET" value="" force="true"/>
+        <server name="TURNSTILE_PANEL_HOSTNAMES" value="" force="true"/>
+        <server name="TURNSTILE_PANEL_OFF" value="" force="true"/>
         <server name="BREVO_API_KEY" value="" force="true"/>
         <server name="BREVO_LIST_ID" value="" force="true"/>
         <server name="BREVO_WEBHOOK_TOKEN" value="" force="true"/>

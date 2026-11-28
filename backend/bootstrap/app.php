@@ -21,6 +21,7 @@ use App\Console\InstallServicesCommand;
 use App\Console\InstallSynonymsCommand;
 use App\Console\NewsletterStatsCommand;
 use App\Console\NewsletterWeeklyDraftCommand;
+use App\Console\PanelTurnstileCommand;
 use App\Console\PruneAuditLogCommand;
 use App\Console\PruneDevicesCommand;
 use App\Console\PruneEmailLogCommand;
@@ -113,6 +114,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withCommands([CloudflareRangesCommand::class])
     // Many failed sign-ins in an hour alert the admins (24.15).
     ->withCommands([WatchSignInFailuresCommand::class])
+    ->withCommands([PanelTurnstileCommand::class])
     // The scheduler's beat and the queue's watch (QA-6).
     ->withCommands([SystemWatchCommand::class])
     // Every install step in order, safe to repeat (phase 10b freeze).
