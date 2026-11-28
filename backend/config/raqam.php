@@ -249,6 +249,17 @@ return [
         'hostnames' => env('TURNSTILE_HOSTNAMES'),
         // Browser tests only: a stand-in for Cloudflare's siteverify. Production refuses to start with it set.
         'verify_url' => env('TURNSTILE_VERIFY_URL'),
+        /*
+        | The panel's sign-in (24.10, decision A): its own widget, so nothing done to the site's widget touches the sign-in.
+        | `hostnames` are the panel's host(s). `off` is the break-glass switch (TURNSTILE_PANEL_OFF=1): the sign-in goes on
+        | without the challenge, and the admins are told every day while it is set (auth:panel-turnstile).
+        */
+        'panel' => [
+            'site_key' => env('TURNSTILE_PANEL_SITE_KEY'),
+            'secret' => env('TURNSTILE_PANEL_SECRET'),
+            'hostnames' => env('TURNSTILE_PANEL_HOSTNAMES'),
+            'off' => (bool) env('TURNSTILE_PANEL_OFF', false),
+        ],
     ],
 
     /*

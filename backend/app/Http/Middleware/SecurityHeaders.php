@@ -51,7 +51,7 @@ class SecurityHeaders
         $csp = (string) $response->headers->get('Content-Security-Policy');
         if ($csp === '' && self::isPage($response)) {
             // A page (the panel, its sign-in, an error page): the full policy (PanelContentPolicy).
-            $response->headers->set('Content-Security-Policy', PanelContentPolicy::header());
+            $response->headers->set('Content-Security-Policy', PanelContentPolicy::header($request->attributes->getBoolean(PanelContentPolicy::WITH_TURNSTILE)));
         } elseif (! str_contains($csp, 'frame-ancestors')) {
             $response->headers->set('Content-Security-Policy', trim($csp.'; '.implode('; ', ["frame-ancestors 'none'", "base-uri 'self'", "form-action 'self'", "object-src 'none'"]), '; '));
         }

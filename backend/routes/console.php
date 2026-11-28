@@ -41,6 +41,8 @@ Schedule::command('system:check-disk')->hourly()->withoutOverlapping();
 Schedule::command('system:watch')->everyMinute()->withoutOverlapping();
 // Many failed sign-ins to the panel (24.15), looked at every quarter hour; the alert itself comes at most once an hour.
 Schedule::command('auth:watch-failures')->everyFifteenMinutes()->withoutOverlapping();
+// The panel sign-in's Turnstile switched off on purpose (TURNSTILE_PANEL_OFF, break glass): the admins hear it every day.
+Schedule::command('auth:panel-turnstile')->hourly()->withoutOverlapping();
 // Cloudflare's address ranges against config/cloudflare.php: an alert on a difference, never a change (24.2).
 Schedule::command('proxies:cloudflare-ranges')->timezone('Asia/Hebron')->weeklyOn(1, '04:30')->withoutOverlapping();
 Schedule::command('admin:weekly-digest')->timezone('Asia/Hebron')->weeklyOn(6, '09:00')->withoutOverlapping();

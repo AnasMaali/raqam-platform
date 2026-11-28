@@ -2,6 +2,8 @@
 
 namespace App\Http;
 
+use App\Support\Turnstile;
+
 /**
  * The content security policy of the back end's pages: the panel, its sign-in and the error pages (decision after
  * QA-8). Enforced: a script that got into a page can load no other script and send nothing anywhere but the panel.
@@ -15,28 +17,33 @@ namespace App\Http;
  *   - connect-src and worker-src blob:: Filament's file upload (FilePond) reads a chosen file's preview with fetch() from
  *     the blob: address the page made of it, and turns pictures the right way up in a worker made from a blob: address.
  *   - frame-src 'none': the panel embeds nothing (the newsletter's preview is a sandboxed srcdoc frame, which loads
- *     nothing from anywhere).
+ *     nothing from anywhere). The one exception is the sign-in page while Turnstile is on (24.10): Cloudflare's widget
+ *     script and its frame, from challenges.cloudflare.com, there and nowhere else (the page marks its request).
  *   - Violations are reported to /csp-report (App\Http\Controllers\CspReportController), one line of the log each.
  *
  * The preview page sets its own, stricter policy, which SecurityHeaders keeps.
  */
 final class PanelContentPolicy
 {
-    public static function header(): string
+    /** A request attribute: this page shows Cloudflare's Turnstile widget (the sign-in page, AdminLogin::mount). */
+    public const WITH_TURNSTILE = 'csp.turnstile';
+
+    public static function header(bool $turnstile = false): string
     {
+        $challenge = $turnstile ? ' '.Turnstile::ORIGIN : '';
         $media = implode('', array_map(fn ($origin) => " {$origin}", self::mediaOrigins()));
         $youtube = self::origin((string) (config('raqam.youtube.image_base') ?: 'https://i.ytimg.com'));
 
         return implode('; ', [
             "default-src 'self'",
-            "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+            "script-src 'self' 'unsafe-inline' 'unsafe-eval'{$challenge}",
             "style-src 'self' 'unsafe-inline'",
             "img-src 'self' data: blob:{$media}".($youtube ? " {$youtube}" : ''),
             "media-src 'self' blob:{$media}",
             "font-src 'self'",
             "connect-src 'self' blob:",
             "worker-src 'self' blob:",
-            "frame-src 'none'",
+            $turnstile ? 'frame-src '.Turnstile::ORIGIN : "frame-src 'none'",
             "object-src 'none'",
             "base-uri 'none'",
             "form-action 'self'",

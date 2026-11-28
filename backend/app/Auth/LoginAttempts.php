@@ -18,6 +18,9 @@ final class LoginAttempts
 
     public const INACTIVE = 'inactive';
 
+    /** The panel's Turnstile challenge was not passed (decision B). */
+    public const TURNSTILE = 'turnstile';
+
     /** @param  string|null  $failure  null records a successful sign-in */
     public function record(string $email, ?int $userId, ?string $failure): void
     {

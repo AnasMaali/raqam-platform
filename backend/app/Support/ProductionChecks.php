@@ -104,6 +104,25 @@ final class ProductionChecks
             $failures[] = 'TURNSTILE_VERIFY_URL is for browser tests only and must not be set.';
         }
 
+        // The panel's sign-in has its own Turnstile widget (24.10, decision A), unless the break-glass switch is set; the
+        // admins are then alerted every day (auth:panel-turnstile), so it is not refused here.
+        if (! Turnstile::panelSwitchedOff()) {
+            foreach (['TURNSTILE_PANEL_SITE_KEY' => 'site_key', 'TURNSTILE_PANEL_SECRET' => 'secret', 'TURNSTILE_PANEL_HOSTNAMES' => 'hostnames'] as $name => $key) {
+                if (blank(config("raqam.turnstile.panel.{$key}"))) {
+                    $failures[] = "{$name} is not set (or set TURNSTILE_PANEL_OFF=1 on purpose).";
+                }
+            }
+        }
+        if (filled(config('raqam.turnstile.panel.secret')) && config('raqam.turnstile.panel.secret') === config('raqam.turnstile.secret')) {
+            $failures[] = 'TURNSTILE_PANEL_SECRET must be the secret of the panel\'s own widget, not the site\'s.';
+        }
+        // Cloudflare's published test keys pass (or fail) every visitor: never in production.
+        foreach (['TURNSTILE_SECRET_KEY' => 'raqam.turnstile.secret', 'TURNSTILE_PANEL_SITE_KEY' => 'raqam.turnstile.panel.site_key', 'TURNSTILE_PANEL_SECRET' => 'raqam.turnstile.panel.secret'] as $name => $setting) {
+            if (Turnstile::isTestKey((string) config($setting))) {
+                $failures[] = "{$name} is one of Cloudflare's test keys.";
+            }
+        }
+
         // Search must run on the engine in production; PostgreSQL is only the fallback for when it is down (10.11).
         if (blank(config('raqam.search.key')) || preg_match('/^[a-z0-9_]{2,40}$/', (string) config('raqam.search.prefix')) !== 1) {
             $failures[] = 'MEILISEARCH_KEY (a scoped key from search:create-key) and MEILISEARCH_PREFIX must be set.';

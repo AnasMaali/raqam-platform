@@ -51,3 +51,11 @@ SELECT pg_temp.expect_fail('user_devices: moving last seen back before first see
 SELECT pg_temp.expect_fail('login_attempts: an unknown failure reason is refused',
   $$INSERT INTO login_attempts (email, succeeded, failure_reason) VALUES ('r01-staff@example.com', false, 'r01_unknown')$$, 'login_attempts_failure_reason_check');
 INSERT INTO login_attempts (email, succeeded, failure_reason) VALUES ('r01-staff@example.com', false, 'bad_code');
+-- A sign-in refused by Turnstile (the panel's challenge) is a failure like the others: recorded, never as a success.
+INSERT INTO login_attempts (email, succeeded, failure_reason) VALUES ('r01-staff@example.com', false, 'turnstile');
+SELECT pg_temp.expect_eq('login_attempts: a Turnstile refusal is a recorded reason',
+  (SELECT count(*)::text FROM login_attempts WHERE email = 'r01-staff@example.com' AND failure_reason = 'turnstile'), '1');
+SELECT pg_temp.expect_fail('login_attempts: a Turnstile refusal cannot be a success',
+  $$INSERT INTO login_attempts (email, succeeded, failure_reason) VALUES ('r01-staff@example.com', true, 'turnstile')$$, 'login_attempts_check');
+SELECT pg_temp.expect_fail('login_attempts: a reason close to turnstile is refused',
+  $$INSERT INTO login_attempts (email, succeeded, failure_reason) VALUES ('r01-staff@example.com', false, 'turnstile_off')$$, 'login_attempts_failure_reason_check');
