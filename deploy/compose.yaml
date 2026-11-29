@@ -247,6 +247,8 @@ services:
         ipv4_address: ${RAQAM_WEB_ADDRESS:?}
         aliases:
           - ${RAQAM_ENV:?}-web
+      # The site's builder reaches the API here, and nothing else of the environment (deploy/build.sh).
+      build:
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/"]
       interval: 15s
@@ -319,6 +321,11 @@ networks:
   # The data services: no way out to the internet, and only the back end's containers join it.
   data:
     name: raqam-${RAQAM_ENV:?}-data
+    internal: true
+  # The web server alone: the site's builder joins it while it builds, so the build reads the API and cannot reach PHP-FPM,
+  # the data services or the other environment.
+  build:
+    name: raqam-${RAQAM_ENV:?}-build
     internal: true
   # The back end, its web server and the website; the edge server joins it at RAQAM_EDGE_ADDRESS.
   front:
