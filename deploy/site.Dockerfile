@@ -18,8 +18,11 @@ FROM deps AS build
 ARG SITE_URL
 ARG MEDIA_ORIGINS
 ARG API_BASE_URL
+# The back end release in service (release.env): the pages built ahead are read from its API, so a new back end builds
+# the site again even when the site's code is the same (BuildKit's cache does not look at the token or the API).
+ARG RAQAM_API_RELEASE
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 RAQAM_STANDALONE=1 \
-    SITE_URL=${SITE_URL} MEDIA_ORIGINS=${MEDIA_ORIGINS} API_BASE_URL=${API_BASE_URL}
+    SITE_URL=${SITE_URL} MEDIA_ORIGINS=${MEDIA_ORIGINS} API_BASE_URL=${API_BASE_URL} RAQAM_API_RELEASE=${RAQAM_API_RELEASE}
 COPY . .
 # The same /app as the final stage: next.config.ts names cache-handler.js by its full path.
 RUN --mount=type=secret,id=api_site_token,env=API_SITE_TOKEN,required=true \

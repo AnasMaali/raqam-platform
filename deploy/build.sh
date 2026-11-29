@@ -31,6 +31,10 @@ if [ -n "$(git -C "$root" status --porcelain)" ] && [ "${RAQAM_ALLOW_DIRTY:-}" !
 fi
 tag=$(git -C "$root" rev-parse --short=12 HEAD)
 
+# The back end's images hold nothing of an environment: a commit built for one is not built again for the other.
+built=no
+[ "$what" = backend ] && docker image inspect "raqam-backend:$tag" "raqam-web:$tag" >/dev/null 2>&1 && built=yes
+
 # Staging pauses (RAQAM_STAGING_ENV_DIR in the shell takes the place of its directory, as RAQAM_ENV_DIR does).
 staging_dir=${RAQAM_STAGING_ENV_DIR:-$(sed -n 's/^RAQAM_ENV_DIR=//p' "$here/environments/staging.env")}
 [ "$env" = staging ] && staging_dir=$dir
@@ -44,7 +48,7 @@ resume_staging() {
 }
 stop_builder() { :; }
 trap 'stop_builder; resume_staging' EXIT
-if [ -f "$staging_dir/release.env" ]; then
+if [ "$built" = no ] && [ -f "$staging_dir/release.env" ]; then
     keep=" "
     [ "$env/$what" = staging/site ] && keep=" postgres redis meilisearch app web "
     for service in $(staging ps --services --status running 2>/dev/null); do
@@ -62,8 +66,6 @@ fi
 # build reaches the API at the address the running site uses (http://web:8080).
 builder="raqam-$env-$what-builder"
 buildkitd="$builder-buildkitd"
-built=no
-[ "$what" = backend ] && docker image inspect "raqam-backend:$tag" "raqam-web:$tag" >/dev/null 2>&1 && built=yes
 if [ "$built" = yes ]; then
     :
 elif ! docker container inspect "$buildkitd" >/dev/null 2>&1; then
@@ -117,6 +119,7 @@ case "$what" in
             --build-arg SITE_URL="$(value SITE_URL)" \
             --build-arg MEDIA_ORIGINS="$(value MEDIA_ORIGINS)" \
             --build-arg API_BASE_URL=http://web:8080/api/v1 \
+            --build-arg RAQAM_API_RELEASE="$(sed -n 's/^RAQAM_BACKEND_TAG=//p' "$dir/release.env" 2>/dev/null | tail -n 1)" \
             -f "$here/site.Dockerfile" -t "raqam-site:$tag" "$root/frontend"
         unset API_SITE_TOKEN
         images=("raqam-site:$tag")
@@ -132,4 +135,6 @@ for image in "${images[@]}"; do
     "$here/scan-image.sh" "$image" "$dir"/*.env
 done
 
-echo "Built ${images[*]} in ${seconds}s; the builder's peak memory: $(( peak / 1048576 )) MiB (limit $(setting RAQAM_BUILD_MEMORY))."
+if [ "$built" = no ]; then
+    echo "Built ${images[*]} in ${seconds}s; the builder's peak memory: $(( peak / 1048576 )) MiB (limit $(setting RAQAM_BUILD_MEMORY))."
+fi
