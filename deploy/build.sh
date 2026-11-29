@@ -60,11 +60,12 @@ if [ "$built" = no ] && [ -f "$staging_dir/release.env" ]; then
     fi
 fi
 
-# One builder per environment and kind: BuildKit in a container of its own, started for the build and stopped after it
+# BuildKit in a container of its own, started for the build and stopped after it
 # (its cache stays on a volume). Its limits are set when it starts, its OOM score too: BuildKit's steps take the
 # score it started with, never one set later. The site's builder sits on the environment's front network, so the
 # build reaches the API at the address the running site uses (http://web:8080).
-builder="raqam-$env-$what-builder"
+# The back end's builder is one for both environments (its images are the same), so its cache is shared.
+builder=$([ "$what" = backend ] && echo raqam-backend-builder || echo "raqam-$env-site-builder")
 buildkitd="$builder-buildkitd"
 if [ "$built" = yes ]; then
     :
