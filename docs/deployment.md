@@ -1,0 +1,187 @@
+# Deployment
+
+How the platform runs on its server, and the manual procedure for a deploy. What the images and the server must
+provide is in [deployment-requirements.md](deployment-requirements.md); this file is how `deploy/` provides it.
+
+## One server, two environments
+
+Production and staging run on the same server as two compose projects of the same file, `deploy/compose.yaml`:
+
+```
+                      Cloudflare
+                          |
+                    edge web server              one for both: TLS, the outside headers, which host goes where
+              /                      \
+   raqam-production-front        raqam-staging-front
+     web  -> app (PHP-FPM)         web  -> app (PHP-FPM)
+     site-a | site-b               site-a | site-b
+   raqam-production-data         raqam-staging-data       (internal: no way out to the internet)
+     postgres, redis,              postgres, redis,
+     meilisearch                   meilisearch
+     (+ app, worker, scheduler)    (+ app, worker, scheduler)
+```
+
+Each environment has, of its own:
+
+| | production | staging |
+|---|---|---|
+| Compose project | `raqam-production` | `raqam-staging` |
+| PostgreSQL | its own container and volume; database `raqam`, roles `raqam_owner` / `raqam_app` | its own; `raqam_staging`, `raqam_staging_owner` / `raqam_staging_app` |
+| Redis | its own container and volume; keys under `raqam_production:` | its own; `raqam_staging:` |
+| Meilisearch | its own container and volume; indexes `raqam_production_*` | its own; `raqam_staging_*` |
+| Networks | `raqam-production-front` (172.30.10.0/24), `raqam-production-data` | `raqam-staging-front` (172.30.20.0/24), `raqam-staging-data` |
+| Volumes | `pgdata`, `redisdata`, `meilidata`, `storage` of the project | the same names in its own project |
+| Secret files | `/srv/raqam/production/*.env` | `/srv/raqam/staging/*.env` |
+| Memory | `deploy/environments/production.env` | smaller: `deploy/environments/staging.env` |
+
+So staging cannot reach production's data even with every staging password in hand: there is no network between them,
+and no shared engine. The cost is memory (three more engines), which staging keeps small. Staging can be stopped
+whenever it is not in use (below) without touching production. The edge server is the one shared part: it is the only
+thing that can listen on port 443. It comes with the Caddyfile.
+
+Inside an environment:
+
+- **`app`**: PHP-FPM, the API and the panel. Health check: `/livez` over FastCGI (`deploy/php/livez.sh`).
+- **`worker`**: `queue:work`, restarted fresh every hour; a stop waits for the job in hand (up to 330 s, the longest job
+  is 300 s).
+- **`scheduler`**: `schedule:work`.
+- **`web`**: the environment's own web server (Caddy, `deploy/web/Caddyfile`): the back end's public files from the same
+  release as the code, and everything else to PHP-FPM. The site's server reaches the API through it on the internal
+  network (`API_BASE_URL=http://web:8080/api/v1`), never through the internet.
+- **`site-a` / `site-b`**: the website, in two colours for a switch without downtime (below). Only one runs between
+  deploys. Health check: `/api/livez`, which asks nothing of the API.
+- **`postgres`, `redis`, `meilisearch`**: on the data network only, which has no way out.
+- **`migrate`**: not a running service; a deploy runs it once, as the schema's owner.
+
+The edge server and the environment's web server have fixed addresses on the front network (`.2` and `.3`). PHP
+believes forwarding headers from exactly these two (`TRUSTED_LOCAL_PROXIES`, set by the compose file) and from
+Cloudflare's ranges (`TRUST_CLOUDFLARE=1`). The web server keeps X-Forwarded-For and X-Forwarded-Proto only from the
+edge server; from anyone else it writes them itself.
+
+## What is on the server
+
+```
+/srv/raqam/
+  checkout/                  the repository, at the commit being deployed
+  production/                mode 700, owned by the deploy user
+    backend.env              the back end's settings and secrets
+    owner.env                the schema owner's password (migrations only)
+    site.env                 the website's settings and the site token
+    postgres.env             PostgreSQL's superuser and, for the first start, the two roles' passwords
+    redis.env                Redis's password
+    meilisearch.env          Meilisearch's master key
+    release.env              the images in service (written by the scripts; nothing secret)
+  staging/                   the same files, with other values
+```
+
+Every secret file is mode 600. Their names are in `deploy/env-files/*.example`. The values come from the password
+manager, and every environment has its own: no password, key or token is shared between production and staging.
+
+No secret is in the repository, in `deploy/compose.yaml` or in any image. The containers read the files when they start.
+The back end caches its configuration and routes then, inside the container. `deploy/build.sh` checks every image it
+builds with `deploy/scan-image.sh`: every layer and the image's configuration are searched for every secret value in
+the environment's files, and the build fails if one is found.
+
+## The images
+
+| Image | Built from | Holds |
+|---|---|---|
+| `raqam-backend:<commit>` | `deploy/backend.Dockerfile`, target `app` | PHP 8.4-FPM with production settings, the extensions (GD with AVIF, PostgreSQL, Redis, intl, zip, …), ffmpeg/ffprobe, the code, the Composer packages without the development ones, the panel's theme, the compiled views. Runs as `www-data`. |
+| `raqam-web:<commit>` | the same file, target `web` | Caddy and the back end's `public/` of the same commit. Runs as `nobody`. |
+| `raqam-site:<commit>` | `deploy/site.Dockerfile` | Node 24 and the site's standalone server. Runs as `node`. |
+
+The tag is the commit (12 characters), so a release can always be found again. `deploy/build.sh` refuses a checkout
+with changes.
+
+### Building on the server
+
+```sh
+deploy/build.sh production backend
+deploy/build.sh production site
+```
+
+- **A build never starves the live site.** It runs in a builder container of its own (`docker buildx`, driver
+  `docker-container`), with a memory limit (`RAQAM_BUILD_MEMORY`) and a low share of the processors
+  (`RAQAM_BUILD_CPU_SHARES`, 128 against the containers' 1024). The images are only built: nothing running changes.
+- **The site is built against the environment's running API.** The build reads the menus and pages from it, so the
+  site's builder sits on the environment's front network and calls `http://web:8080`, as the running site does. Build
+  the back end and put it in service first.
+- **The site token** goes into the site's build as a BuildKit secret, for the one step that builds. It is never in a
+  layer. Before anything leaves that step, every file of the build is searched for it, and then the whole image is
+  searched again (`scan-image.sh`).
+- Each build prints its time and the builder's peak memory. Measured figures are in
+  [deployment-requirements.md](deployment-requirements.md#building-the-images).
+
+## First start of an environment
+
+1. Put the checkout at `/srv/raqam/checkout`. Make `/srv/raqam/<environment>/` (mode 700) and its secret files from
+   `deploy/env-files/*.example` (mode 600). Leave `MEILISEARCH_KEY` empty for now.
+2. Build the back end: `deploy/build.sh <environment> backend`. It prints the tag.
+3. Start the data services and create the search key. With PostgreSQL's volume empty, its first start makes the two
+   roles and the database (`deploy/postgres/init-raqam.sh`).
+   ```sh
+   echo "RAQAM_BACKEND_TAG=<tag>" > /srv/raqam/<environment>/release.env
+   echo "COMPOSE_PROFILES=site-a" >> /srv/raqam/<environment>/release.env
+   deploy/compose.sh <environment> up -d --wait postgres redis meilisearch
+   deploy/compose.sh <environment> run --rm -e APP_ENV=local -it app php artisan search:create-key
+   ```
+   The command asks for the master key (hidden) and prints the scoped key once. Put it in `backend.env` as
+   `MEILISEARCH_KEY`. `APP_ENV=local` is for this one command only: production refuses to start without the key it is
+   about to make.
+4. Put the back end in service: `deploy/release.sh <environment> <tag>`. It migrates, applies the grants, and starts the
+   back end (below). Then index everything once:
+   `deploy/compose.sh <environment> exec app php artisan search:reindex`.
+5. Make the first admin: `deploy/compose.sh <environment> exec -it app php artisan admin:create`.
+6. Build the site and put it in service: `deploy/build.sh <environment> site`, then
+   `deploy/site-switch.sh <environment> <tag>`.
+
+## Every deploy
+
+On the server, from `/srv/raqam/checkout`:
+
+```sh
+git fetch && git checkout <commit>
+deploy/build.sh production backend        # prints the tag; nothing running changes
+deploy/release.sh production <tag>        # migrations as the owner, grants, back end restarted
+deploy/build.sh production site           # against the new API
+deploy/site-switch.sh production <tag>    # the new site starts; once healthy it serves and the old one stops
+```
+
+`deploy/release.sh`:
+1. writes the tag into `release.env`;
+2. runs `php artisan raqam:install` once in the `migrate` service, signed in as the owner role (`owner.env`): the
+   migrations, the install commands, `search:setup`;
+3. applies `database/roles/production-roles.sql` as the owner (idempotent: it covers the tables a new migration made);
+4. starts PHP-FPM, the worker, the scheduler and the web server on the new images, and waits for their health checks.
+
+`deploy/site-switch.sh` starts the new release in the colour that is not serving, while the old one goes on serving. Only
+once the new one answers its health check does `release.env` name it, and the old one is stopped. A release that does
+not become healthy within three minutes is stopped instead, and the old one keeps serving. The edge server sends
+visitors to whichever colour is up.
+
+Deploy staging first, the same way, and check it there.
+
+**Going back** to an earlier release: `deploy/release.sh <environment> <older tag>` and `deploy/site-switch.sh
+<environment> <older tag>`, if those images are still on the server. A migration is not undone this way. Before the
+first production deploy a migration may still be regenerated; after it, a schema change is a new migration that the
+older code must also accept.
+
+## Staging, stopped and started
+
+```sh
+deploy/compose.sh staging stop      # everything of staging; production does not notice
+deploy/compose.sh staging up -d --wait
+```
+
+Stopping keeps every volume. `down` would remove the containers and networks but keep the volumes. `down -v` would also
+remove staging's data, and is never needed.
+
+## Looking at an environment
+
+```sh
+deploy/compose.sh production ps
+deploy/compose.sh production logs --tail 100 app worker
+deploy/compose.sh production exec app php artisan about
+```
+
+The containers log to Docker's `local` driver: at most 5 files of 10 MB for each container.

@@ -150,7 +150,8 @@ The outside scan of the QA environment (docs/qa/security.md) found what only the
 the website can do. Each is checked again on staging, the way `backend/scripts/qa-outside.php` checks the QA
 environment.
 
-- **PHP with its production ini** (`php.ini-production`: `expose_php = Off`, `display_errors = Off`). The back end takes
+- **PHP with its production ini** (`php.ini-production`, which turns `display_errors` off) and `expose_php = Off`, which
+  that file leaves on (`deploy/php/raqam.ini`). The back end takes
   `X-Powered-By` off its own answers anyway (SecurityHeaders), but not off a PHP file the server would run by itself.
 - **No version in `Server`**: Caddy's `header -Server` on both sites (and nothing like `Via` naming the software).
 - **Only GET, HEAD, POST and OPTIONS reach the website and the back end**; any other method answers 405 at the server.
@@ -199,21 +200,21 @@ Two addresses, for two different watchers (`App\Http\Controllers\HealthControlle
   that (a restarter, a proxy, a deploy that waits for it) restarts it or stops sending it visitors. With `/up` there, a stopped queue worker or a Redis that does not answer would restart the web server, which is not
   what is broken, and would cut every visitor off for nothing. Those are for the monitor and the admins, not for a
   restart.
-- **Only the web container** has it. The queue worker and the scheduler serve no HTTP: they are kept running by
+- **Only the PHP-FPM container** (`app`) has it. The queue worker and the scheduler serve no HTTP: they are kept running by
   their restart policy, and `/up` sees them.
 
+PHP-FPM speaks FastCGI, not HTTP, so its container asks `/livez` over FastCGI (`deploy/php/livez.sh`, with `cgi-fcgi`):
+healthy only for a 200 whose body is `ok`.
+
 ```yaml
-# docker compose, the web service only (the port is the one the server inside the container listens on)
+# deploy/compose.yaml, the app service (PHP-FPM) only
 healthcheck:
-  test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/livez"]
+  test: ["CMD", "livez.sh"]
   interval: 30s
   timeout: 5s
   retries: 3
   start_period: 30s
 ```
-
-An image without curl can ask PHP itself:
-`["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1:8080/livez') === 'ok' ? 0 : 1);"]`.
 
 ### What must run beside the web server
 

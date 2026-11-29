@@ -1,0 +1,16 @@
+# The website's image is built from frontend/.
+node_modules
+.next
+out
+test-results
+playwright-report
+coverage
+tests
+playwright.config.ts
+lighthouse.*
+C:*
+*.tsbuildinfo
+next-env.d.ts
+.env
+.env.*
+!.env.example
