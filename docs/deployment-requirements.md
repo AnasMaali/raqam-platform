@@ -226,6 +226,32 @@ healthcheck:
   Without them a Redis or a mail server that does not answer holds each request for PHP's 60 s. The website gives up
   on the API after 5 s.
 
+## Building the images
+
+`deploy/build.sh` builds on the server (docs/deployment.md, "Building on the server") and prints, for each build, its
+time and the builder's peak memory. Measured in the rehearsal: 8 processors, nothing else busy, the builder at its
+production limits (3 GB, no swap, a processor share of 128).
+
+| Build | Time | Peak memory |
+|---|---|---|
+| Back end, empty cache (first build: base images downloaded, every package installed) | 427 to 475 s | 1.9 to 2.2 GB |
+| Back end, a change in the code (cache warm) | 76 s | 0.95 GB |
+| Back end, nothing of it changed | 26 s | 0.1 GB |
+| Back end, a commit already built for the other environment | 0 s (not built again) | none |
+| Site, empty cache | 113 to 148 s | 1.9 to 2.5 GB |
+| Site, a new back end in service, the site's code the same | 60 s | 1.7 GB |
+| Site, nothing changed | 5 s | none to speak of |
+
+Putting a back end in service (`deploy/release.sh`: migrations, grants, restart) took 26 s, and a site switch 8 s.
+
+- **The peak decides the limit.** 3 GB leaves about 500 MB above the highest peak measured. A build that reaches the
+  limit fails (the builder has no swap); nothing else is touched. Raise `RAQAM_BUILD_MEMORY` only together with the
+  sums in docs/deployment.md, "Memory".
+- **On the server, take the figures again**: fewer processors make the time longer, and Next.js uses less memory with
+  fewer workers. The first build of each kind on the server is the empty-cache one.
+- **The cache** stays on the builder's volume between builds: one for the back end (both environments' builds share
+  it), one per environment for the site. `docker volume rm raqam-backend-builder-buildkitd` (or a site's) empties it.
+
 ## Swap
 
 The server must have swap: **4 GB** on the 8 GB server (2 GB at the least), with `vm.swappiness=10`, so the kernel

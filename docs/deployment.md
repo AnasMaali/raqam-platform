@@ -67,7 +67,7 @@ its limit at once. Three things keep that from taking the live site down:
 
 - **Builds pause staging.** While `deploy/build.sh` builds, staging is stopped, except what a staging site build reads
   (its PostgreSQL, Redis, Meilisearch, PHP-FPM and web server). Whatever was running is started again when the build
-  ends, whether it succeeded or not. The back end's images are the same for both environments (nothing of an
+  ends, whether it succeeded or not. So staging does not serve during a build; production always does. The back end's images are the same for both environments (nothing of an
   environment is in them), so a commit already built for one is not built again for the other.
 - **The kernel stops the right thing first.** When memory runs out, it stops the process with the highest score: the
   builder (1000), then staging's containers (500), production's last (-500).
@@ -136,9 +136,13 @@ deploy/build.sh production site
   (`RAQAM_BUILD_MEMORY`, no swap), a low share of the processors (`RAQAM_BUILD_CPU_SHARES`, 128 against the containers'
   1024) and the highest OOM score (1000), which every step of the build takes. Staging pauses meanwhile ("Memory"
   above). The images are only built: nothing running changes.
+- **One back end build serves both environments.** The back end's images hold nothing of an environment, so they
+  share one builder and its cache, and a commit already built for one is not built again for the other. That builder
+  takes its limits from the environment whose build first made it (both files have the same).
 - **The site is built against the environment's running API.** The build reads the menus and pages from it, so the
   site's builder sits on the environment's front network and calls `http://web:8080`, as the running site does. Build
-  the back end and put it in service first.
+  the back end and put it in service first. A new back end in service always builds the site again, even with the
+  same site code (BuildKit's cache would otherwise keep pages read from the older API).
 - **The site token** goes into the site's build as a BuildKit secret, for the one step that builds. It is never in a
   layer. Before anything leaves that step, every file of the build is searched for it, and then the whole image is
   searched again (`scan-image.sh`).
