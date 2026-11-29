@@ -131,9 +131,11 @@ deploy/build.sh production backend
 deploy/build.sh production site
 ```
 
-- **A build never starves the live site.** It runs in a builder container of its own (`docker buildx`, driver
-  `docker-container`), with a memory limit (`RAQAM_BUILD_MEMORY`) and a low share of the processors
-  (`RAQAM_BUILD_CPU_SHARES`, 128 against the containers' 1024). The images are only built: nothing running changes.
+- **A build never starves the live site.** It runs in BuildKit's own container (`moby/buildkit`, pinned; `docker
+  buildx` with the `remote` driver), started for the build and stopped after it, with a memory limit
+  (`RAQAM_BUILD_MEMORY`, no swap), a low share of the processors (`RAQAM_BUILD_CPU_SHARES`, 128 against the containers'
+  1024) and the highest OOM score (1000), which every step of the build takes. Staging pauses meanwhile ("Memory"
+  above). The images are only built: nothing running changes.
 - **The site is built against the environment's running API.** The build reads the menus and pages from it, so the
   site's builder sits on the environment's front network and calls `http://web:8080`, as the running site does. Build
   the back end and put it in service first.

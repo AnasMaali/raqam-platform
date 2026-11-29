@@ -42,6 +42,8 @@ resume_staging() {
         staging start "${paused[@]}" >/dev/null 2>&1 || echo "Staging did not start again: deploy/compose.sh staging up -d" >&2
     fi
 }
+stop_builder() { :; }
+trap 'stop_builder; resume_staging' EXIT
 if [ -f "$staging_dir/release.env" ]; then
     keep=" "
     [ "$env/$what" = staging/site ] && keep=" postgres redis meilisearch app web "
@@ -49,37 +51,50 @@ if [ -f "$staging_dir/release.env" ]; then
         case "$keep" in *" $service "*) ;; *) paused+=("$service") ;; esac
     done
     if [ "${#paused[@]}" -gt 0 ]; then
-        trap resume_staging EXIT
         echo "Pausing staging's ${paused[*]} while this builds."
         staging stop "${paused[@]}" >/dev/null 2>&1
     fi
 fi
 
-# One builder per environment and kind: the site's sits on the environment's front network, so the build reaches the
-# API at the address the running site uses (http://web:8080).
+# One builder per environment and kind: BuildKit in a container of its own, started for the build and stopped after it
+# (its cache stays on a volume). Its limits are set when it starts, its OOM score too: BuildKit's steps take the
+# score it started with, never one set later. The site's builder sits on the environment's front network, so the
+# build reaches the API at the address the running site uses (http://web:8080).
 builder="raqam-$env-$what-builder"
-if ! docker buildx inspect "$builder" >/dev/null 2>&1; then
-    opts="memory=$(setting RAQAM_BUILD_MEMORY),memory-swap=$(setting RAQAM_BUILD_MEMORY),cpu-shares=$(setting RAQAM_BUILD_CPU_SHARES)"
+buildkitd="$builder-buildkitd"
+built=no
+[ "$what" = backend ] && docker image inspect "raqam-backend:$tag" "raqam-web:$tag" >/dev/null 2>&1 && built=yes
+if [ "$built" = yes ]; then
+    :
+elif ! docker container inspect "$buildkitd" >/dev/null 2>&1; then
+    network=()
     flags=()
     if [ "$what" = site ]; then
-        opts="$opts,network=raqam-$env-front"
-        flags=(--buildkitd-flags '--allow-insecure-entitlement network.host')
+        network=(--network "raqam-$env-front")
+        flags=(--allow-insecure-entitlement network.host)
     fi
-    docker buildx create --name "$builder" --driver docker-container --driver-opt "$opts" "${flags[@]}" >/dev/null
+    docker run -d --name "$buildkitd" --privileged --restart no \
+        --memory "$(setting RAQAM_BUILD_MEMORY)" --memory-swap "$(setting RAQAM_BUILD_MEMORY)" \
+        --cpu-shares "$(setting RAQAM_BUILD_CPU_SHARES)" --oom-score-adj 1000 \
+        "${network[@]}" -v "$buildkitd:/var/lib/buildkit" \
+        moby/buildkit:v0.35.1 "${flags[@]}" >/dev/null
+else
+    docker start "$buildkitd" >/dev/null
 fi
-docker buildx inspect --bootstrap "$builder" >/dev/null
-buildkitd="buildx_buildkit_${builder}0"
-# First to go when memory runs out (production's containers are -500, staging's 500). The build's steps inherit it.
-docker exec "$buildkitd" sh -c 'echo 1000 > /proc/1/oom_score_adj'
-[ "$(docker exec "$buildkitd" cat /proc/1/oom_score_adj)" = 1000 ] \
-    || { echo "The builder's OOM score could not be set." >&2; exit 1; }
-# The peak is counted from here (cgroup v2: writing to memory.peak starts it again, Linux 6.12 and later).
-docker exec "$buildkitd" sh -c 'echo 0 > /sys/fs/cgroup/memory.peak' 2>/dev/null || true
+if [ "$built" = no ]; then
+    stop_builder() { docker stop "$buildkitd" >/dev/null 2>&1 || true; }
+    docker buildx inspect "$builder" >/dev/null 2>&1 \
+        || docker buildx create --name "$builder" --driver remote "docker-container://$buildkitd" >/dev/null
+    docker buildx inspect --bootstrap "$builder" >/dev/null
+    # First to go when memory runs out (production's containers are -500, staging's 500).
+    [ "$(docker exec "$buildkitd" cat /proc/1/oom_score_adj)" = 1000 ] \
+        || { echo "The builder's OOM score is not 1000." >&2; exit 1; }
+fi
 
 started=$(date +%s)
 case "$what" in
     backend)
-        if docker image inspect "raqam-backend:$tag" "raqam-web:$tag" >/dev/null 2>&1; then
+        if [ "$built" = yes ]; then
             echo "raqam-backend:$tag and raqam-web:$tag are already built (the same images serve both environments)."
         else
             for target in app web; do
@@ -109,7 +124,9 @@ case "$what" in
     *) echo "Build backend or site, not $what." >&2; exit 2 ;;
 esac
 seconds=$(( $(date +%s) - started ))
-peak=$(docker exec "$buildkitd" cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo 0)
+peak=0
+[ "$built" = no ] && peak=$(docker exec "$buildkitd" cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo 0)
+stop_builder
 
 for image in "${images[@]}"; do
     "$here/scan-image.sh" "$image" "$dir"/*.env
