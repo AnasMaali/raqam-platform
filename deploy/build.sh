@@ -63,8 +63,8 @@ fi
 # BuildKit in a container of its own, started for the build and stopped after it (its cache stays on a volume). The
 # builds run npm ci and composer install, so code from hundreds of packages: BuildKit is the rootless one, never
 # privileged. It runs as an unprivileged user, and each build step is root only inside a user namespace of its own,
-# in its own process namespace (it cannot see BuildKit or another step). It needs two of Docker's protections off
-# (seccomp and AppArmor, for the user namespaces; docs/deployment.md, "The builder"). Its limits and its OOM score are
+# in its own process namespace (it cannot see BuildKit or another step). It needs Docker's seccomp filter off and an
+# AppArmor profile that allows user namespaces (RAQAM_BUILD_APPARMOR; docs/deployment.md, "The builder"). Its limits and its OOM score are
 # set when it starts: the steps take them from it, never a score set later.
 # The back end's builder is one for both environments (its images are the same), so its cache is shared; it reaches
 # only the internet. The site's builder also joins the environment's build network, where the web server is alone, so
@@ -78,7 +78,7 @@ elif ! docker container inspect "$buildkitd" >/dev/null 2>&1; then
     flags=()
     [ "$what" = site ] && flags=(--allow-insecure-entitlement network.host)
     docker run -d --name "$buildkitd" --restart no \
-        --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+        --security-opt seccomp=unconfined --security-opt "apparmor=$(setting RAQAM_BUILD_APPARMOR)" \
         --memory "$(setting RAQAM_BUILD_MEMORY)" --memory-swap "$(setting RAQAM_BUILD_MEMORY)" \
         --cpu-shares "$(setting RAQAM_BUILD_CPU_SHARES)" --oom-score-adj 1000 \
         -v "$buildkitd:/home/user/.local/share/buildkit" \

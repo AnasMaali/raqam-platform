@@ -29,7 +29,7 @@ Each environment has, of its own:
 | PostgreSQL | its own container and volume; database `raqam`, roles `raqam_owner` / `raqam_app` | its own; `raqam_staging`, `raqam_staging_owner` / `raqam_staging_app` |
 | Redis | its own container and volume; keys under `raqam_production:` | its own; `raqam_staging:` |
 | Meilisearch | its own container and volume; indexes `raqam_production_*` | its own; `raqam_staging_*` |
-| Networks | `raqam-production-front` (172.30.10.0/24), `raqam-production-data` | `raqam-staging-front` (172.30.20.0/24), `raqam-staging-data` |
+| Networks | `raqam-production-front` (172.30.10.0/24), `raqam-production-data`, `raqam-production-build` | `raqam-staging-front` (172.30.20.0/24), `raqam-staging-data`, `raqam-staging-build` |
 | Volumes | `pgdata`, `redisdata`, `meilidata`, `storage` of the project | the same names in its own project |
 | Secret files | `/srv/raqam/production/*.env` | `/srv/raqam/staging/*.env` |
 | Memory | `deploy/environments/production.env` | smaller: `deploy/environments/staging.env` |
@@ -131,16 +131,15 @@ deploy/build.sh production backend
 deploy/build.sh production site
 ```
 
-- **A build never starves the live site.** It runs in BuildKit's own container (`moby/buildkit`, pinned; `docker
-  buildx` with the `remote` driver), started for the build and stopped after it, with a memory limit
-  (`RAQAM_BUILD_MEMORY`, no swap), a low share of the processors (`RAQAM_BUILD_CPU_SHARES`, 128 against the containers'
-  1024) and the highest OOM score (1000), which every step of the build takes. Staging pauses meanwhile ("Memory"
-  above). The images are only built: nothing running changes.
+- **A build never starves the live site.** It runs in BuildKit's own container (below), started for the build and
+  stopped after it, with a memory limit (`RAQAM_BUILD_MEMORY`, no swap), a low share of the processors
+  (`RAQAM_BUILD_CPU_SHARES`, 128 against the containers' 1024) and the highest OOM score (1000). Every step of the build
+  takes all three. Staging pauses meanwhile ("Memory" above). The images are only built: nothing running changes.
 - **One back end build serves both environments.** The back end's images hold nothing of an environment, so they
   share one builder and its cache, and a commit already built for one is not built again for the other. That builder
   takes its limits from the environment whose build first made it (both files have the same).
-- **The site is built against the environment's running API.** The build reads the menus and pages from it, so the
-  site's builder sits on the environment's front network and calls `http://web:8080`, as the running site does. Build
+- **The site is built against the environment's running API.** The build reads the menus and pages from it at
+  `http://web:8080`, as the running site does. Build
   the back end and put it in service first. A new back end in service always builds the site again, even with the
   same site code (BuildKit's cache would otherwise keep pages read from the older API).
 - **The site token** goes into the site's build as a BuildKit secret, for the one step that builds. It is never in a
@@ -148,6 +147,41 @@ deploy/build.sh production site
   searched again (`scan-image.sh`).
 - Each build prints its time and the builder's peak memory. Measured figures are in
   [deployment-requirements.md](deployment-requirements.md#building-the-images).
+
+### The builder
+
+A build runs `npm ci` and `composer install`: code from hundreds of packages, install scripts included. One compromised
+package must not become root on the server, beside the database and the secret files. So:
+
+- **Rootless BuildKit, never privileged** (`moby/buildkit:v0.35.1-rootless`, pinned; `docker buildx` with the
+  `remote` driver). BuildKit runs as an unprivileged user (uid 1000). Each step of a build is root only inside a user
+  namespace of its own (uid 1000 outside it), in its own process namespace: it cannot see BuildKit or another step.
+- **What it needs, and nothing more:** Docker's seccomp filter off (`seccomp=unconfined`: without it the user
+  namespace cannot be made) and an AppArmor profile that allows user namespaces (`RAQAM_BUILD_APPARMOR`,
+  `unconfined` by default, as BuildKit's documentation says). No `--privileged`, no added capability, no device, no
+  host path but its cache volume. `build.sh` refuses to build with a builder that is privileged or whose OOM score is
+  not 1000.
+- **Its network.** The back end's builder is on Docker's default network: the internet (packages, base images),
+  nothing of the platform. The site's builder also joins the environment's `build` network, an internal one where the
+  web server is alone. Checked in the rehearsal, from inside a build step: the web server answers; PHP-FPM (by name
+  and by address), the site, the edge's address, the environment's PostgreSQL and those of the other environment do
+  not.
+
+**On the server, once, before the first build** (the rehearsal ran on Docker Desktop, which has no AppArmor):
+
+```sh
+sysctl user.max_user_namespaces                       # more than 0
+sysctl kernel.apparmor_restrict_unprivileged_userns   # Ubuntu 23.10 and later: 1 by default
+docker run --rm --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+  --entrypoint rootlesskit moby/buildkit:v0.35.1-rootless sh -c 'id -u' && echo "rootless builds: ok"
+```
+
+If the last command prints `ok`, builds work as they are. If it fails with `operation not permitted` and
+`kernel.apparmor_restrict_unprivileged_userns` is 1, Ubuntu's AppArmor is refusing user namespaces to unconfined
+programs. The narrow fix is an AppArmor profile for the builder that allows them (`userns,`), loaded on the server and
+named in `RAQAM_BUILD_APPARMOR`. The wide one, setting that sysctl to 0, allows them to every program on the server.
+That is a decision for the server's setup, made there with the command above as the test. `build.sh` stops with an
+error if BuildKit cannot start, so a wrong setting never builds anything.
 
 ## First start of an environment
 

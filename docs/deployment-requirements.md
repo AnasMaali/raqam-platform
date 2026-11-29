@@ -229,18 +229,21 @@ healthcheck:
 ## Building the images
 
 `deploy/build.sh` builds on the server (docs/deployment.md, "Building on the server") and prints, for each build, its
-time and the builder's peak memory. Measured in the rehearsal: 8 processors, nothing else busy, the builder at its
-production limits (3 GB, no swap, a processor share of 128).
+time and the builder's peak memory. Measured in the rehearsal: 8 processors, nothing else busy, the rootless builder
+at its production limits (3 GB, no swap, a processor share of 128).
 
 | Build | Time | Peak memory |
 |---|---|---|
-| Back end, empty cache (first build: base images downloaded, every package installed) | 427 to 475 s | 1.9 to 2.2 GB |
-| Back end, a change in the code (cache warm) | 76 s | 0.95 GB |
-| Back end, nothing of it changed | 26 s | 0.1 GB |
+| Back end, empty cache (first build: base images downloaded, every package installed) | 430 s | 2.2 GB |
+| Back end, a change in the code (cache warm) | 63 s | 0.75 GB |
+| Back end, nothing of it changed | 17 s | 0.15 GB |
 | Back end, a commit already built for the other environment | 0 s (not built again) | none |
-| Site, empty cache | 113 to 148 s | 1.9 to 2.5 GB |
-| Site, a new back end in service, the site's code the same | 60 s | 1.7 GB |
-| Site, nothing changed | 5 s | none to speak of |
+| Site, empty cache | 124 s | 2.0 GB |
+| Site, a new back end in service, the site's code the same | 51 s | 1.4 GB |
+| Site, nothing changed | 6 s | none to speak of |
+
+Rootless BuildKit (docs/deployment.md, "The builder") measured close to the privileged one it replaced: back end 427
+to 475 s and 1.9 to 2.2 GB from an empty cache, site 113 to 148 s and 1.9 to 2.5 GB.
 
 Putting a back end in service (`deploy/release.sh`: migrations, grants, restart) took 26 s, and a site switch 8 s.
 
