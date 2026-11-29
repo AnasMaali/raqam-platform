@@ -78,6 +78,8 @@ CMD ["php-fpm"]
 # files always match the code.
 FROM ${CADDY_IMAGE} AS web
 COPY deploy/web/Caddyfile /etc/caddy/Caddyfile
+# A Caddyfile that does not load fails the build (the addresses are the compose file's, given here only to check it).
+RUN EDGE_ADDRESS=172.30.10.2 PHP_UPSTREAM=app:9000 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 COPY --from=app /app/public /app/public
 # It listens on 8080, so the binary needs no capability; with one it would not start in a container without any
 # (deploy/compose.yaml: cap_drop ALL, no-new-privileges).

@@ -44,6 +44,8 @@ x-backend: &backend
     - data
     - front
   restart: unless-stopped
+  # Who the kernel stops first when memory runs out (RAQAM_OOM_SCORE_ADJ): a build, then staging, production last.
+  oom_score_adj: ${RAQAM_OOM_SCORE_ADJ:?}
   # A small init as process 1, which hands the stop signal on: PHP as process 1 ignores SIGTERM, and the scheduler
   # would wait out its whole grace period and be killed.
   init: true
@@ -89,6 +91,7 @@ services:
         limits:
           memory: ${RAQAM_POSTGRES_MEMORY:?}
     restart: unless-stopped
+    oom_score_adj: ${RAQAM_OOM_SCORE_ADJ:?}
     security_opt:
       - no-new-privileges:true
     logging: *logging
@@ -122,6 +125,7 @@ services:
         limits:
           memory: ${RAQAM_REDIS_MEMORY:?}
     restart: unless-stopped
+    oom_score_adj: ${RAQAM_OOM_SCORE_ADJ:?}
     security_opt:
       - no-new-privileges:true
     logging: *logging
@@ -150,6 +154,7 @@ services:
         limits:
           memory: ${RAQAM_MEILI_MEMORY:?}
     restart: unless-stopped
+    oom_score_adj: ${RAQAM_OOM_SCORE_ADJ:?}
     security_opt:
       - no-new-privileges:true
     logging: *logging
@@ -255,6 +260,7 @@ services:
         limits:
           memory: ${RAQAM_WEB_MEMORY:?}
     restart: unless-stopped
+    oom_score_adj: ${RAQAM_OOM_SCORE_ADJ:?}
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -293,6 +299,7 @@ services:
         limits:
           memory: ${RAQAM_SITE_MEMORY:?}
     restart: unless-stopped
+    oom_score_adj: ${RAQAM_OOM_SCORE_ADJ:?}
     security_opt:
       - no-new-privileges:true
     cap_drop:

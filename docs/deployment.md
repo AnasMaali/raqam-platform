@@ -58,6 +58,37 @@ believes forwarding headers from exactly these two (`TRUSTED_LOCAL_PROXIES`, set
 Cloudflare's ranges (`TRUST_CLOUDFLARE=1`). The web server keeps X-Forwarded-For and X-Forwarded-Proto only from the
 edge server; from anyone else it writes them itself.
 
+## Memory
+
+The server has 8 GB. Every container has a hard limit (`deploy/environments/<environment>.env`): it can never take
+more, and one that reaches its limit is stopped alone, not the server. A limit is a ceiling, not a reservation: idle,
+the whole of staging used about 380 MB of its 2144 MB in the rehearsal. What can still hurt is every container near
+its limit at once. Three things keep that from taking the live site down:
+
+- **Builds pause staging.** While `deploy/build.sh` builds, staging is stopped, except what a staging site build reads
+  (its PostgreSQL, Redis, Meilisearch, PHP-FPM and web server). Whatever was running is started again when the build
+  ends, whether it succeeded or not. The back end's images are the same for both environments (nothing of an
+  environment is in them), so a commit already built for one is not built again for the other.
+- **The kernel stops the right thing first.** When memory runs out, it stops the process with the highest score: the
+  builder (1000), then staging's containers (500), production's last (-500).
+- **Swap** (deployment-requirements.md, "Swap"), so a short peak slows the server down instead of stopping anything.
+  The builder has no swap of its own: at its limit, the build fails and nothing else is touched.
+
+The sums of the limits, in MB (the edge server about 128 more):
+
+| Situation | Production | Staging | Builder | Sum |
+|---|---|---|---|---|
+| Both environments serving | 4256 | 2144 | | 6400 |
+| Staging stopped (`deploy/compose.sh staging stop`) | 4256 | | | 4256 |
+| A production build, or a staging back end build (staging paused) | 4256 | | 3072 | 7328 |
+| A staging site build (staging keeps what the build reads) | 4256 | 1184 | 3072 | 8512 |
+| A production site switch (two colours for a moment) | 5024 | 2144 | | 7168 |
+| A staging site switch | 4256 | 2528 | | 6784 |
+
+Only a staging site build passes 8 GB on paper, and only if every container sat at its limit while it ran. Swap and
+the order above cover it: the build would be the one stopped. Each build prints the builder's peak (below), so the
+figures can be checked on the server itself.
+
 ## What is on the server
 
 ```

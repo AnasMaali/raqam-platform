@@ -226,6 +226,13 @@ healthcheck:
   Without them a Redis or a mail server that does not answer holds each request for PHP's 60 s. The website gives up
   on the API after 5 s.
 
+## Swap
+
+The server must have swap: **4 GB** on the 8 GB server (2 GB at the least), with `vm.swappiness=10`, so the kernel
+uses it only under pressure. The containers' limits add up to more than the memory in one situation (a staging site
+build, docs/deployment.md, "Memory"), and without swap a peak there goes straight to the kernel's OOM killer. With
+it, the server slows down for a moment instead. Check it with `swapon --show` and `cat /proc/sys/vm/swappiness`.
+
 ## The database roles
 
 The platform signs in to PostgreSQL with a role that can only read and write rows. A second role owns the schema and

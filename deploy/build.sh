@@ -4,11 +4,15 @@
 #   deploy/build.sh <production|staging> backend   raqam-backend:<commit> and raqam-web:<commit>
 #   deploy/build.sh <production|staging> site      raqam-site:<commit>, against the environment's running API
 #
-# A build never starves what is live: it runs in a builder container of its own with a memory limit and a small share
-# of the processors (RAQAM_BUILD_MEMORY, RAQAM_BUILD_CPU_SHARES in deploy/environments/<environment>.env), and the
-# images are only built here: nothing running changes until deploy/release.sh or deploy/site-switch.sh. Each image is
-# then searched for every secret of the environment (deploy/scan-image.sh). The time and the builder's peak memory are
-# printed at the end.
+# A build never starves what is live (docs/deployment.md, "Memory"):
+# - it runs in a builder container of its own with a memory limit and a small share of the processors
+#   (RAQAM_BUILD_MEMORY, RAQAM_BUILD_CPU_SHARES in deploy/environments/<environment>.env), and the kernel stops it
+#   before anything live when memory runs out (its score: 1000);
+# - staging is paused while it builds, except what a staging site build reads, and started again afterwards;
+# - the images are only built here: nothing running changes until deploy/release.sh or deploy/site-switch.sh.
+# The back end's images hold nothing of an environment, so a commit built for one is not built again for the other.
+# Each image is then searched for every secret of the environment (deploy/scan-image.sh). The time and the builder's
+# peak memory are printed at the end.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -27,6 +31,30 @@ if [ -n "$(git -C "$root" status --porcelain)" ] && [ "${RAQAM_ALLOW_DIRTY:-}" !
 fi
 tag=$(git -C "$root" rev-parse --short=12 HEAD)
 
+# Staging pauses (RAQAM_STAGING_ENV_DIR in the shell takes the place of its directory, as RAQAM_ENV_DIR does).
+staging_dir=${RAQAM_STAGING_ENV_DIR:-$(sed -n 's/^RAQAM_ENV_DIR=//p' "$here/environments/staging.env")}
+[ "$env" = staging ] && staging_dir=$dir
+staging() { RAQAM_ENV_DIR="$staging_dir" "$here/compose.sh" staging "$@"; }
+paused=()
+resume_staging() {
+    if [ "${#paused[@]}" -gt 0 ]; then
+        echo "Starting staging's ${paused[*]} again."
+        staging start "${paused[@]}" >/dev/null 2>&1 || echo "Staging did not start again: deploy/compose.sh staging up -d" >&2
+    fi
+}
+if [ -f "$staging_dir/release.env" ]; then
+    keep=" "
+    [ "$env/$what" = staging/site ] && keep=" postgres redis meilisearch app web "
+    for service in $(staging ps --services --status running 2>/dev/null); do
+        case "$keep" in *" $service "*) ;; *) paused+=("$service") ;; esac
+    done
+    if [ "${#paused[@]}" -gt 0 ]; then
+        trap resume_staging EXIT
+        echo "Pausing staging's ${paused[*]} while this builds."
+        staging stop "${paused[@]}" >/dev/null 2>&1
+    fi
+fi
+
 # One builder per environment and kind: the site's sits on the environment's front network, so the build reaches the
 # API at the address the running site uses (http://web:8080).
 builder="raqam-$env-$what-builder"
@@ -41,17 +69,25 @@ if ! docker buildx inspect "$builder" >/dev/null 2>&1; then
 fi
 docker buildx inspect --bootstrap "$builder" >/dev/null
 buildkitd="buildx_buildkit_${builder}0"
+# First to go when memory runs out (production's containers are -500, staging's 500). The build's steps inherit it.
+docker exec "$buildkitd" sh -c 'echo 1000 > /proc/1/oom_score_adj'
+[ "$(docker exec "$buildkitd" cat /proc/1/oom_score_adj)" = 1000 ] \
+    || { echo "The builder's OOM score could not be set." >&2; exit 1; }
 # The peak is counted from here (cgroup v2: writing to memory.peak starts it again, Linux 6.12 and later).
 docker exec "$buildkitd" sh -c 'echo 0 > /sys/fs/cgroup/memory.peak' 2>/dev/null || true
 
 started=$(date +%s)
 case "$what" in
     backend)
-        for target in app web; do
-            image=$([ "$target" = app ] && echo raqam-backend || echo raqam-web)
-            docker buildx build --builder "$builder" --load --progress plain \
-                -f "$here/backend.Dockerfile" --target "$target" -t "$image:$tag" "$root"
-        done
+        if docker image inspect "raqam-backend:$tag" "raqam-web:$tag" >/dev/null 2>&1; then
+            echo "raqam-backend:$tag and raqam-web:$tag are already built (the same images serve both environments)."
+        else
+            for target in app web; do
+                image=$([ "$target" = app ] && echo raqam-backend || echo raqam-web)
+                docker buildx build --builder "$builder" --load --progress plain \
+                    -f "$here/backend.Dockerfile" --target "$target" -t "$image:$tag" "$root"
+            done
+        fi
         images=("raqam-backend:$tag" "raqam-web:$tag")
         ;;
     site)
