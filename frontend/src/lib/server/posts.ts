@@ -38,13 +38,21 @@ export async function getPost(id: number, slug: string): Promise<PostAnswer> {
   throw new Error(`The API answered ${response.status} for post ${id}`);
 }
 
+/**
+ * Builds as not found on a platform with no post yet (a new environment): "-" is never a slug, and the id is the
+ * largest one an address may carry.
+ */
+export const noPostYet = { section: "news", id: "9999999999", slug: "-" } as const;
+
 /** A few of the newest posts, prerendered at build time (the rest render on their first visit and are kept). */
 export async function newestPostPaths(): Promise<{ section: string; id: string; slug: string }[]> {
   const body = await apiGet<{ data: { id: number; slug: string; path: string }[] }>("/posts?per_page=12");
-
-  return body.data.map((p) => {
+  const paths = body.data.map((p) => {
     const [, section] = p.path.split("/");
 
     return { section, id: String(p.id), slug: p.slug };
   });
+
+  // At least one: a route built ahead needs a real parameter (an unknown one builds as not found).
+  return paths.length > 0 ? paths : [{ ...noPostYet }];
 }

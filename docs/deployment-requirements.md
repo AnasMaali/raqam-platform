@@ -150,7 +150,8 @@ The outside scan of the QA environment (docs/qa/security.md) found what only the
 the website can do. Each is checked again on staging, the way `backend/scripts/qa-outside.php` checks the QA
 environment.
 
-- **PHP with its production ini** (`php.ini-production`: `expose_php = Off`, `display_errors = Off`). The back end takes
+- **PHP with its production ini** (`php.ini-production`, which turns `display_errors` off) and `expose_php = Off`, which
+  that file leaves on (`deploy/php/raqam.ini`). The back end takes
   `X-Powered-By` off its own answers anyway (SecurityHeaders), but not off a PHP file the server would run by itself.
 - **No version in `Server`**: Caddy's `header -Server` on both sites (and nothing like `Via` naming the software).
 - **Only GET, HEAD, POST and OPTIONS reach the website and the back end**; any other method answers 405 at the server.
@@ -199,21 +200,21 @@ Two addresses, for two different watchers (`App\Http\Controllers\HealthControlle
   that (a restarter, a proxy, a deploy that waits for it) restarts it or stops sending it visitors. With `/up` there, a stopped queue worker or a Redis that does not answer would restart the web server, which is not
   what is broken, and would cut every visitor off for nothing. Those are for the monitor and the admins, not for a
   restart.
-- **Only the web container** has it. The queue worker and the scheduler serve no HTTP: they are kept running by
+- **Only the PHP-FPM container** (`app`) has it. The queue worker and the scheduler serve no HTTP: they are kept running by
   their restart policy, and `/up` sees them.
 
+PHP-FPM speaks FastCGI, not HTTP, so its container asks `/livez` over FastCGI (`deploy/php/livez.sh`, with `cgi-fcgi`):
+healthy only for a 200 whose body is `ok`.
+
 ```yaml
-# docker compose, the web service only (the port is the one the server inside the container listens on)
+# deploy/compose.yaml, the app service (PHP-FPM) only
 healthcheck:
-  test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/livez"]
+  test: ["CMD", "livez.sh"]
   interval: 30s
   timeout: 5s
   retries: 3
   start_period: 30s
 ```
-
-An image without curl can ask PHP itself:
-`["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1:8080/livez') === 'ok' ? 0 : 1);"]`.
 
 ### What must run beside the web server
 
@@ -224,6 +225,42 @@ An image without curl can ask PHP itself:
 - **Timeouts** (`.env`, defaults in the code): `REDIS_TIMEOUT` 1 s and `REDIS_READ_TIMEOUT` 2 s, `MAIL_TIMEOUT` 10 s.
   Without them a Redis or a mail server that does not answer holds each request for PHP's 60 s. The website gives up
   on the API after 5 s.
+
+## Building the images
+
+`deploy/build.sh` builds on the server (docs/deployment.md, "Building on the server") and prints, for each build, its
+time and the builder's peak memory. Measured in the rehearsal: 8 processors, nothing else busy, the rootless builder
+at its production limits (3 GB, no swap, a processor share of 128).
+
+| Build | Time | Peak memory |
+|---|---|---|
+| Back end, empty cache (first build: base images downloaded, every package installed) | 430 s | 2.2 GB |
+| Back end, a change in the code (cache warm) | 63 s | 0.75 GB |
+| Back end, nothing of it changed | 17 s | 0.15 GB |
+| Back end, a commit already built for the other environment | 0 s (not built again) | none |
+| Site, empty cache | 124 s | 2.0 GB |
+| Site, a new back end in service, the site's code the same | 51 s | 1.4 GB |
+| Site, nothing changed | 6 s | none to speak of |
+
+Rootless BuildKit (docs/deployment.md, "The builder") measured close to the privileged one it replaced: back end 427
+to 475 s and 1.9 to 2.2 GB from an empty cache, site 113 to 148 s and 1.9 to 2.5 GB.
+
+Putting a back end in service (`deploy/release.sh`: migrations, grants, restart) took 26 s, and a site switch 8 s.
+
+- **The peak decides the limit.** 3 GB leaves about 500 MB above the highest peak measured. A build that reaches the
+  limit fails (the builder has no swap); nothing else is touched. Raise `RAQAM_BUILD_MEMORY` only together with the
+  sums in docs/deployment.md, "Memory".
+- **On the server, take the figures again**: fewer processors make the time longer, and Next.js uses less memory with
+  fewer workers. The first build of each kind on the server is the empty-cache one.
+- **The cache** stays on the builder's volume between builds: one for the back end (both environments' builds share
+  it), one per environment for the site. `docker volume rm raqam-backend-builder-buildkitd` (or a site's) empties it.
+
+## Swap
+
+The server must have swap: **4 GB** on the 8 GB server (2 GB at the least), with `vm.swappiness=10`, so the kernel
+uses it only under pressure. The containers' limits add up to more than the memory in one situation (a staging site
+build, docs/deployment.md, "Memory"), and without swap a peak there goes straight to the kernel's OOM killer. With
+it, the server slows down for a moment instead. Check it with `swapon --show` and `cat /proc/sys/vm/swappiness`.
 
 ## The database roles
 

@@ -1,0 +1,342 @@
+# One environment of the platform (production or staging) on the shared server. Each environment is its own compose
+# project, with its own PostgreSQL, Redis and Meilisearch, networks, volumes and secret files: nothing of one is
+# reachable from the other. Always run it through deploy/compose.sh, which passes the environment's two files:
+#
+#   deploy/environments/<environment>.env   names, addresses, memory (in the repository, nothing secret)
+#   <RAQAM_ENV_DIR>/release.env              the images now deployed (written by the deploy scripts, on the server)
+#
+# The secrets are files on the server under RAQAM_ENV_DIR (docs/deployment.md), read when a container starts. No secret
+# is in this file or in any image.
+
+x-logging: &logging
+  driver: local
+  options:
+    max-size: 10m
+    max-file: "5"
+
+x-backend: &backend
+  image: raqam-backend:${RAQAM_BACKEND_TAG:?run through deploy/compose.sh}
+  env_file:
+    - path: ${RAQAM_ENV_DIR:?}/backend.env
+  # What this environment's back end must point at, whatever backend.env says: its own services, never the other
+  # environment's.
+  environment: &backend-environment
+    APP_ENV: production
+    LOG_CHANNEL: stderr
+    DB_CONNECTION: pgsql
+    DB_HOST: postgres
+    DB_PORT: "5432"
+    DB_DATABASE: ${RAQAM_DB:?}
+    DB_USERNAME: ${RAQAM_DB_APP:?}
+    REDIS_CLIENT: phpredis
+    REDIS_HOST: redis
+    REDIS_PORT: "6379"
+    REDIS_PREFIX: ${RAQAM_REDIS_PREFIX:?}
+    # Longer than the longest job (GenerateMediaVariants, 300 s), or a slow job would be handed out twice.
+    REDIS_QUEUE_RETRY_AFTER: "360"
+    MEILISEARCH_HOST: http://meilisearch:7700
+    MEILISEARCH_PREFIX: ${RAQAM_MEILI_PREFIX:?}
+    TRUSTED_LOCAL_PROXIES: ${RAQAM_EDGE_ADDRESS:?},${RAQAM_WEB_ADDRESS:?}
+    FPM_MAX_CHILDREN: ${RAQAM_FPM_MAX_CHILDREN:?}
+  volumes:
+    - storage:/app/storage
+  networks:
+    - data
+    - front
+  restart: unless-stopped
+  # Who the kernel stops first when memory runs out (RAQAM_OOM_SCORE_ADJ): a build, then staging, production last.
+  oom_score_adj: ${RAQAM_OOM_SCORE_ADJ:?}
+  # A small init as process 1, which hands the stop signal on: PHP as process 1 ignores SIGTERM, and the scheduler
+  # would wait out its whole grace period and be killed.
+  init: true
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  logging: *logging
+
+services:
+  postgres:
+    image: postgres:16-trixie
+    env_file:
+      - path: ${RAQAM_ENV_DIR:?}/postgres.env
+    environment:
+      RAQAM_DB: ${RAQAM_DB:?}
+      RAQAM_DB_OWNER: ${RAQAM_DB_OWNER:?}
+      RAQAM_DB_APP: ${RAQAM_DB_APP:?}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${RAQAM_POSTGRES_SHARED_BUFFERS:?}
+      - -c
+      - effective_cache_size=${RAQAM_POSTGRES_CACHE_SIZE:?}
+      - -c
+      - max_connections=60
+      - -c
+      - password_encryption=scram-sha-256
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init-raqam.sh:/docker-entrypoint-initdb.d/10-raqam.sh:ro
+    shm_size: 128m
+    networks:
+      - data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d \"$${RAQAM_DB}\" -q"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: ${RAQAM_POSTGRES_MEMORY:?}
+    restart: unless-stopped
+    oom_score_adj: ${RAQAM_OOM_SCORE_ADJ:?}
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
+
+  redis:
+    image: redis:8.2-alpine
+    env_file:
+      - path: ${RAQAM_ENV_DIR:?}/redis.env
+    environment:
+      RAQAM_REDIS_MAXMEMORY: ${RAQAM_REDIS_MAXMEMORY:?}
+    # appendonly: the visit counters wait here up to an hour (docs/deployment-requirements.md, "Redis persistence").
+    # volatile-lru: when full, only keys with a lifetime go (the cache first); the queue never loses a job.
+    command:
+      - sh
+      - -c
+      - >-
+        exec redis-server --appendonly yes --appendfsync everysec
+        --maxmemory "$$RAQAM_REDIS_MAXMEMORY" --maxmemory-policy volatile-lru
+        --requirepass "$$REDIS_PASSWORD" --save ""
+    volumes:
+      - redisdata:/data
+    networks:
+      - data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    deploy:
+      resources:
+        limits:
+          memory: ${RAQAM_REDIS_MEMORY:?}
+    restart: unless-stopped
+    oom_score_adj: ${RAQAM_OOM_SCORE_ADJ:?}
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
+
+  meilisearch:
+    image: getmeili/meilisearch:v1.54.3
+    env_file:
+      - path: ${RAQAM_ENV_DIR:?}/meilisearch.env
+    environment:
+      MEILI_ENV: production
+      MEILI_NO_ANALYTICS: "true"
+      MEILI_MAX_INDEXING_MEMORY: ${RAQAM_MEILI_INDEXING_MEMORY:?}
+      MEILI_MAX_INDEXING_THREADS: "2"
+    volumes:
+      - meilidata:/meili_data
+    networks:
+      - data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:7700/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: ${RAQAM_MEILI_MEMORY:?}
+    restart: unless-stopped
+    oom_score_adj: ${RAQAM_OOM_SCORE_ADJ:?}
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
+
+  # PHP-FPM: the API and the panel, reached only by this environment's web server.
+  app:
+    <<: *backend
+    command: ["php-fpm"]
+    healthcheck:
+      test: ["CMD", "livez.sh"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: ${RAQAM_APP_MEMORY:?}
+
+  # The queue worker (indexing, picture sizes, mail, webhooks). It leaves after an hour or 256 MB and its restart policy
+  # starts a fresh one; on a stop it finishes the job in hand first (stop_grace_period).
+  worker:
+    <<: *backend
+    command: ["php", "artisan", "queue:work", "--sleep=1", "--max-time=3600", "--memory=256", "--no-interaction"]
+    stop_grace_period: 330s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: ${RAQAM_WORKER_MEMORY:?}
+
+  # schedule:run every minute (docs/deployment-requirements.md, "What must run beside the web server").
+  scheduler:
+    <<: *backend
+    command: ["php", "artisan", "schedule:work", "--no-interaction"]
+    stop_grace_period: 60s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: ${RAQAM_SCHEDULER_MEMORY:?}
+
+  # A deploy's migrations and install commands, as the owner role (docs/deployment.md): never running, started by hand.
+  migrate:
+    <<: *backend
+    profiles: ["deploy"]
+    env_file:
+      - path: ${RAQAM_ENV_DIR:?}/backend.env
+      - path: ${RAQAM_ENV_DIR:?}/owner.env
+    environment:
+      <<: *backend-environment
+      DB_USERNAME: ${RAQAM_DB_OWNER:?}
+    command: ["php", "artisan", "raqam:install", "--no-interaction"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # This environment's web server, in front of PHP-FPM (deploy/web/Caddyfile).
+  web:
+    image: raqam-web:${RAQAM_BACKEND_TAG:?}
+    environment:
+      PHP_UPSTREAM: app:9000
+      EDGE_ADDRESS: ${RAQAM_EDGE_ADDRESS:?}
+    volumes:
+      # The media the platform keeps on its own disk (MEDIA_DISK=local), read only; nothing else of the storage.
+      - type: volume
+        source: storage
+        target: /app/storage/app/public
+        read_only: true
+        volume:
+          subpath: app/public
+    networks:
+      front:
+        ipv4_address: ${RAQAM_WEB_ADDRESS:?}
+        aliases:
+          - ${RAQAM_ENV:?}-web
+      # The site's builder reaches the API here, and nothing else of the environment (deploy/build.sh).
+      build:
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    depends_on:
+      app:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          memory: ${RAQAM_WEB_MEMORY:?}
+    restart: unless-stopped
+    oom_score_adj: ${RAQAM_OOM_SCORE_ADJ:?}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging: *logging
+
+  # The website, twice: one colour serves while the next release starts in the other (deploy/site-switch.sh). Only the
+  # colour in release.env's COMPOSE_PROFILES runs; the edge server sends visitors to whichever is up.
+  site-a: &site
+    image: raqam-site:${RAQAM_SITE_A_TAG:-none}
+    profiles: ["site-a"]
+    env_file:
+      - path: ${RAQAM_ENV_DIR:?}/site.env
+    environment:
+      # The site's server reaches the API on this environment's web server, never through the internet.
+      API_BASE_URL: http://web:8080/api/v1
+      HOSTNAME: 0.0.0.0
+      PORT: "3000"
+      PAGE_CACHE_MAX_MB: ${RAQAM_PAGE_CACHE_MB:?}
+      NODE_OPTIONS: --max-old-space-size=${RAQAM_SITE_HEAP_MB:?}
+    networks:
+      front:
+        aliases:
+          - ${RAQAM_ENV:?}-site-a
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/livez').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    depends_on:
+      web:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          memory: ${RAQAM_SITE_MEMORY:?}
+    restart: unless-stopped
+    oom_score_adj: ${RAQAM_OOM_SCORE_ADJ:?}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging: *logging
+
+  site-b:
+    <<: *site
+    image: raqam-site:${RAQAM_SITE_B_TAG:-none}
+    profiles: ["site-b"]
+    networks:
+      front:
+        aliases:
+          - ${RAQAM_ENV:?}-site-b
+
+networks:
+  # The data services: no way out to the internet, and only the back end's containers join it.
+  data:
+    name: raqam-${RAQAM_ENV:?}-data
+    internal: true
+  # The web server alone: the site's builder joins it while it builds, so the build reads the API and cannot reach PHP-FPM,
+  # the data services or the other environment.
+  build:
+    name: raqam-${RAQAM_ENV:?}-build
+    internal: true
+  # The back end, its web server and the website; the edge server joins it at RAQAM_EDGE_ADDRESS.
+  front:
+    name: raqam-${RAQAM_ENV:?}-front
+    ipam:
+      config:
+        - subnet: ${RAQAM_FRONT_SUBNET:?}
+          ip_range: ${RAQAM_FRONT_DYNAMIC:?}
+
+volumes:
+  pgdata:
+  redisdata:
+  meilidata:
+  storage:

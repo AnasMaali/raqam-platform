@@ -1,0 +1,27 @@
+# The environment's own web server (deploy/backend.Dockerfile, target web): plain HTTP on the environment's front
+# network, reached by the edge server and by the site's server (API_BASE_URL). It serves the back end's public files
+# and hands everything else to PHP-FPM. TLS, Cloudflare, the allowed methods and the outside headers are the edge's.
+{
+	admin off
+	persist_config off
+	auto_https off
+	servers {
+		# Only the edge server may name the visitor: it adds the address it was reached from to X-Forwarded-For and
+		# says https in X-Forwarded-Proto, and this server keeps both. From anyone else (the site's server) they are
+		# replaced with what this server sees, so PHP's TrustedProxies reads the right hop (docs/deployment.md).
+		trusted_proxies static {$EDGE_ADDRESS}
+	}
+}
+
+http://:8080 {
+	root * /app/public
+	php_fastcgi {$PHP_UPSTREAM} {
+		root /app/public
+	}
+	file_server
+}
+
+# The container's health check: this server answers, whatever PHP does.
+http://127.0.0.1:8081 {
+	respond "ok" 200
+}

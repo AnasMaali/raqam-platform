@@ -104,6 +104,9 @@ const nextConfig: NextConfig = {
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
+  // The production image runs the standalone server (deploy/site.Dockerfile, which sets RAQAM_STANDALONE=1): only the
+  // files the server needs, without node_modules. Everywhere else the build stays as `next start` runs it.
+  ...(process.env.RAQAM_STANDALONE === "1" ? { output: "standalone" as const } : {}),
   cacheComponents: true,
   partialPrefetching: true,
   agentRules: false,
