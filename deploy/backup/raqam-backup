@@ -1,0 +1,213 @@
+#!/bin/bash
+# The daily backup of one environment, run in the backup image (deploy/backup.Dockerfile) by deploy/backup.sh:
+#
+#   raqam-backup            the database and the media to R2, encrypted, then the old copies pruned
+#   raqam-backup prune [--today YYYY-MM-DD] [--dry-run]     only the pruning (and what it would remove)
+#
+# Everything leaves the server encrypted with age to RAQAM_BACKUP_AGE_RECIPIENT, a public key: the server can write a
+# backup but never read one. The private key is in the password manager only (docs/deployment-requirements.md,
+# "Backups and restoring"). In the bucket, under the environment's name:
+#
+#   <env>/db/<YYYY-MM-DDTHHMMSSZ>/raqam.dump.age          pg_dump -Fc of the database, encrypted
+#   <env>/db/<…>/raqam.dump.age.sha256                    its checksum (of the encrypted file: checked before opening)
+#   <env>/db/<…>/raqam.facts.age                          its facts (backend/scripts/check-restore.sh), encrypted
+#   <env>/media/current/<source>/<path>.age               every file of the media disks, each encrypted
+#   <env>/media/manifest.tsv                              source, path, size, time and SHA-256 of each file as it was
+#   <env>/media/removed/<YYYY-MM-DD>/<source>/<path>.age  a file gone from its disk (or replaced) on that day
+#
+# Kept: the newest copy of the database of each of the last 7 days, 4 weeks and 6 months that have one (decision
+# 24.18); nothing younger than 8 days is removed; a media file gone from its disk is kept 6 months more.
+set -euo pipefail
+
+: "${RAQAM_ENV:?}"
+: "${RAQAM_BACKUP_BUCKET:?}"
+scripts=${RAQAM_SCRIPTS:-/opt/raqam}
+log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*"; }
+
+# rclone's remotes from the environment's settings, unless they are given as rclone's own (the tests).
+if [ -z "${RCLONE_CONFIG_BACKUP_TYPE:-}" ]; then
+    export RCLONE_CONFIG_BACKUP_TYPE=s3 RCLONE_CONFIG_BACKUP_PROVIDER=Cloudflare RCLONE_CONFIG_BACKUP_NO_CHECK_BUCKET=true
+    export RCLONE_CONFIG_BACKUP_ACCESS_KEY_ID="${RAQAM_BACKUP_R2_ACCESS_KEY_ID:?}"
+    export RCLONE_CONFIG_BACKUP_SECRET_ACCESS_KEY="${RAQAM_BACKUP_R2_SECRET_ACCESS_KEY:?}"
+    export RCLONE_CONFIG_BACKUP_ENDPOINT="${RAQAM_BACKUP_R2_ENDPOINT:?}"
+fi
+if [ -z "${RCLONE_CONFIG_MEDIA_TYPE:-}" ] && [ -n "${RAQAM_MEDIA_R2_ACCESS_KEY_ID:-}" ]; then
+    export RCLONE_CONFIG_MEDIA_TYPE=s3 RCLONE_CONFIG_MEDIA_PROVIDER=Cloudflare RCLONE_CONFIG_MEDIA_NO_CHECK_BUCKET=true
+    export RCLONE_CONFIG_MEDIA_ACCESS_KEY_ID="$RAQAM_MEDIA_R2_ACCESS_KEY_ID"
+    export RCLONE_CONFIG_MEDIA_SECRET_ACCESS_KEY="${RAQAM_MEDIA_R2_SECRET_ACCESS_KEY:?}"
+    export RCLONE_CONFIG_MEDIA_ENDPOINT="${RAQAM_MEDIA_R2_ENDPOINT:?}"
+fi
+export RCLONE_STATS=0 RCLONE_RETRIES=5 RCLONE_LOW_LEVEL_RETRIES=10
+base="backup:$RAQAM_BACKUP_BUCKET/$RAQAM_ENV"
+
+# --- Pruning: which copies of the database to keep ---------------------------------------------------------------
+# Given the stamps (one per line, any order) and today, prints the stamps to remove.
+to_remove() {
+    local today=$1 stamps
+    stamps=$(sort -r)
+    [ -n "$stamps" ] || return 0
+    declare -A keep=()
+    local kind limit key stamp seen
+    for kind in day:7 week:4 month:6; do
+        limit=${kind#*:}
+        declare -A taken=()
+        seen=0
+        while read -r stamp; do
+            case "${kind%%:*}" in
+                day) key=${stamp:0:10} ;;
+                week) key=$(date -u -d "${stamp:0:10}" +%G-%V) ;;
+                month) key=${stamp:0:7} ;;
+            esac
+            [ -n "${taken[$key]:-}" ] && continue
+            taken[$key]=1
+            keep[$stamp]=1
+            seen=$((seen + 1))
+            [ "$seen" -ge "$limit" ] && break
+        done <<< "$stamps"
+        unset taken
+    done
+    local young
+    young=$(date -u -d "$today - 8 days" +%Y-%m-%d)
+    while read -r stamp; do
+        [ -n "${keep[$stamp]:-}" ] && continue
+        [[ "${stamp:0:10}" > "$young" ]] && continue
+        echo "$stamp"
+    done <<< "$stamps"
+}
+
+prune() {
+    local today dry=no
+    today=$(date -u +%Y-%m-%d)
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --today) today=$2; shift 2 ;;
+            --dry-run) dry=yes; shift ;;
+            *) echo "prune: unknown $1" >&2; exit 2 ;;
+        esac
+    done
+    local stamp removed=0 day
+    while read -r stamp; do
+        [ -n "$stamp" ] || continue
+        if [ "$dry" = yes ]; then echo "would remove db/$stamp"; else rclone purge "$base/db/$stamp"; log "removed db/$stamp"; fi
+        removed=$((removed + 1))
+    done < <(rclone lsf --dirs-only "$base/db/" 2>/dev/null | sed 's:/$::' | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{6}Z$' | to_remove "$today")
+    local old
+    old=$(date -u -d "$today - 183 days" +%Y-%m-%d)
+    while read -r day; do
+        [ -n "$day" ] || continue
+        [[ "$day" < "$old" ]] || continue
+        if [ "$dry" = yes ]; then echo "would remove media/removed/$day"; else rclone purge "$base/media/removed/$day"; log "removed media/removed/$day"; fi
+        removed=$((removed + 1))
+    done < <(rclone lsf --dirs-only "$base/media/removed/" 2>/dev/null | sed 's:/$::' | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+    log "pruned: $removed removed"
+}
+
+if [ "${1:-}" = prune ]; then
+    shift
+    prune "$@"
+    exit 0
+fi
+
+: "${RAQAM_BACKUP_AGE_RECIPIENT:?the public key the backups are encrypted to}"
+: "${PGDATABASE:?}" "${PGHOST:?}" "${PGUSER:?}"
+export PGPASSWORD="${PGPASSWORD:-${DB_PASSWORD:?the schema owner password}}"
+work=$(mktemp -d)
+holder=
+cleanup() {
+    [ -n "$holder" ] && kill "$holder" 2>/dev/null
+    rm -rf "$work"
+}
+trap cleanup EXIT
+started=$(date +%s)
+stamp=$(date -u +%Y-%m-%dT%H%M%SZ)
+encrypt() { age -r "$RAQAM_BACKUP_AGE_RECIPIENT"; }
+
+# --- The database ----------------------------------------------------------------------------------------------------
+# One moment for the dump and its facts: a session exports a snapshot and stays open; pg_dump and every query of the
+# facts read that snapshot, whatever the scheduler writes meanwhile. A sequence moves on outside any snapshot, so the
+# facts take the sequences from the dump itself (the setval lines pg_restore prints).
+log "database $PGDATABASE: dump"
+mkfifo "$work/holder.in"
+psql -X -At -q -v ON_ERROR_STOP=1 < "$work/holder.in" > /dev/null 2> "$work/holder.err" &
+holder=$!
+exec 3> "$work/holder.in"
+printf 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\n\\o %s\nSELECT pg_export_snapshot();\n\\o\n' "$work/snapshot" >&3
+for _ in $(seq 1 150); do [ -s "$work/snapshot" ] && break; sleep 0.2; done
+snapshot=$(cat "$work/snapshot" 2>/dev/null || true)
+[ -n "$snapshot" ] || { cat "$work/holder.err" >&2; echo "No snapshot from the database." >&2; exit 1; }
+
+# The dump goes to age as it is written, and through a pipe to pg_restore for its setval lines: it is never on disk
+# in clear. Any of them failing fails the backup.
+mkfifo "$work/plain"
+( set -o pipefail; pg_restore --data-only -f - < "$work/plain" | { grep '^SELECT pg_catalog.setval' || true; } ) > "$work/sequences.sql" &
+reader=$!
+pg_dump -Fc --snapshot="$snapshot" | tee "$work/plain" | encrypt > "$work/raqam.dump.age"
+wait "$reader"
+head -c 21 "$work/raqam.dump.age" | grep -q '^age-encryption.org/v1' || { echo "The dump was not encrypted." >&2; exit 1; }
+log "database: facts"
+PGSNAPSHOT=$snapshot "$scripts/check-restore.sh" --facts "$PGDATABASE" "$work/sequences.sql" | encrypt > "$work/raqam.facts.age"
+printf 'COMMIT;\n\\q\n' >&3
+exec 3>&-
+wait "$holder" || true
+holder=
+(cd "$work" && sha256sum raqam.dump.age > raqam.dump.age.sha256)
+rm -f "$work/sequences.sql" "$work/snapshot" "$work/plain"
+dump_size=$(stat -c %s "$work/raqam.dump.age")
+rclone copy "$work" "$base/db/$stamp" --include 'raqam.*'
+log "database: db/$stamp ($((dump_size / 1024)) KiB encrypted)"
+
+# --- The media -------------------------------------------------------------------------------------------------------
+# Every file of each media disk the environment has (the local folders, the R2 buckets), each encrypted on its own. A
+# file already in the bucket with the same size and time is not sent again; one replaced or gone is moved to
+# removed/<today>/ first. The manifest keeps each file's SHA-256 as it was, so a drill can check what it opens.
+today=${stamp:0:10}
+sources() {
+    [ -d /media/local-public ] && echo "local-public /media/local-public"
+    [ -d /media/local-private ] && echo "local-private /media/local-private"
+    if [ -n "${RCLONE_CONFIG_MEDIA_TYPE:-}" ]; then
+        [ -n "${RAQAM_MEDIA_R2_PUBLIC_BUCKET:-}" ] && echo "r2-public media:$RAQAM_MEDIA_R2_PUBLIC_BUCKET"
+        [ -n "${RAQAM_MEDIA_R2_PRIVATE_BUCKET:-}" ] && echo "r2-private media:$RAQAM_MEDIA_R2_PRIVATE_BUCKET"
+    fi
+    return 0
+}
+rclone cat "$base/media/manifest.tsv" > "$work/manifest.old" 2>/dev/null || : > "$work/manifest.old"
+: > "$work/listing"
+while read -r source location; do
+    [ -n "$source" ] || continue
+    rclone lsf -R --files-only --format pst --separator '|' --time-format RFC3339 "$location" \
+        | awk -F'|' -v s="$source" -v OFS='\t' '{ print s, $1, $2, $3 }' >> "$work/listing"
+done < <(sources)
+# One pass: a file with the same size and time keeps its manifest line; any other is sent ("new", or "replaced" when
+# an older copy is in the bucket); a manifest line with no file any more is gone.
+awk -F'\t' -v OFS='\t' -v kept="$work/manifest.kept" -v todo="$work/todo" -v gone="$work/gone" '
+    FILENAME == ARGV[1] { old[$1 FS $2] = $0; size[$1 FS $2] = $3; time[$1 FS $2] = $4; next }
+    { key = $1 FS $2; seen[key] = 1
+      if (key in old && size[key] == $3 && time[key] == $4) print old[key] > kept
+      else print (key in old ? "replaced" : "new"), $1, $2, $3, $4 > todo }
+    END { for (key in old) if (!(key in seen)) { split(key, k, FS); print k[1], k[2] > gone } }
+' "$work/manifest.old" "$work/listing"
+touch "$work/manifest.kept" "$work/todo" "$work/gone"
+cp "$work/manifest.kept" "$work/manifest.new"
+sent=0 moved=0
+while IFS=$'\t' read -r what source path size time; do
+    location=$(sources | awk -v s="$source" '$1 == s { print $2 }')
+    if [ "$what" = replaced ]; then
+        rclone moveto "$base/media/current/$source/$path.age" "$base/media/removed/$today/$source/$path.age" || log "no older copy of $source/$path"
+        moved=$((moved + 1))
+    fi
+    rclone cat "$location/$path" | tee >(sha256sum | cut -d' ' -f1 > "$work/sha") | encrypt \
+        | rclone rcat "$base/media/current/$source/$path.age"
+    wait
+    printf '%s\t%s\t%s\t%s\t%s\n' "$source" "$path" "$size" "$time" "$(cat "$work/sha")" >> "$work/manifest.new"
+    sent=$((sent + 1))
+done < "$work/todo"
+while IFS=$'\t' read -r source path; do
+    rclone moveto "$base/media/current/$source/$path.age" "$base/media/removed/$today/$source/$path.age" || log "no copy of $source/$path"
+    moved=$((moved + 1))
+done < "$work/gone"
+sort -o "$work/manifest.new" "$work/manifest.new"
+rclone rcat "$base/media/manifest.tsv" < "$work/manifest.new"
+log "media: $sent sent, $(wc -l < "$work/manifest.kept") already there, $moved moved to removed/$today ($(wc -l < "$work/manifest.new") files)"
+
+prune
+log "done in $(( $(date +%s) - started ))s"

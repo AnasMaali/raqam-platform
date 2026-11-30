@@ -1,0 +1,7 @@
+# The backups' image needs its scripts and the restore checks only.
+*
+!deploy/backup/raqam-backup
+!deploy/backup/raqam-drill
+!backend/scripts/check-restore.sh
+!backend/scripts/restore-probes.sql
+!database/tests/normalizer_cases.json

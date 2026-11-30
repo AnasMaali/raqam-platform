@@ -1,0 +1,62 @@
+#!/bin/bash
+# The media back from the backups, in the backup image (docs/deployment-requirements.md, "Restoring"):
+#
+#   raqam-restore-media <source> <folder> [YYYY-MM-DD]      the backups' private key on standard input
+#
+# Every file of one media disk (<source>: local-public, local-private, r2-public or r2-private), as the latest backup
+# has it, opened into <folder> (a mounted folder) at its own path, each one checked against the SHA-256 the manifest
+# recorded. With a day (a database restored from that day), the files that left the disk or were replaced after it
+# (kept in removed/) come first, as they were then. Nothing is written over: a file already in <folder> is left as it
+# is and counted.
+set -euo pipefail
+
+source=${1:?usage: raqam-restore-media <source> <folder> [YYYY-MM-DD]}
+target=${2:?usage: raqam-restore-media <source> <folder> [YYYY-MM-DD]}
+since=${3:-}
+case "$source" in local-public | local-private | r2-public | r2-private) ;; *) echo "No media source called $source." >&2; exit 2 ;; esac
+[ -d "$target" ] && [ -w "$target" ] || { echo "$target is not a folder this can write to." >&2; exit 2; }
+: "${RAQAM_ENV:?}" "${RAQAM_BACKUP_BUCKET:?}"
+if [ -z "${RCLONE_CONFIG_BACKUP_TYPE:-}" ]; then
+    export RCLONE_CONFIG_BACKUP_TYPE=s3 RCLONE_CONFIG_BACKUP_PROVIDER=Cloudflare RCLONE_CONFIG_BACKUP_NO_CHECK_BUCKET=true
+    export RCLONE_CONFIG_BACKUP_ACCESS_KEY_ID="${RAQAM_BACKUP_R2_ACCESS_KEY_ID:?}"
+    export RCLONE_CONFIG_BACKUP_SECRET_ACCESS_KEY="${RAQAM_BACKUP_R2_SECRET_ACCESS_KEY:?}"
+    export RCLONE_CONFIG_BACKUP_ENDPOINT="${RAQAM_BACKUP_R2_ENDPOINT:?}"
+fi
+export RCLONE_STATS=0 RCLONE_RETRIES=5
+base="backup:$RAQAM_BACKUP_BUCKET/$RAQAM_ENV/media"
+
+work=$(mktemp -d -p /dev/shm 2>/dev/null || mktemp -d)
+trap 'rm -rf "$work"' EXIT
+(umask 077 && cat > "$work/identity")
+age-keygen -y "$work/identity" >/dev/null 2>&1 || { echo "Standard input is not an age private key." >&2; exit 2; }
+rclone cat "$base/manifest.tsv" | awk -F'\t' -v s="$source" '$1 == s { print $2 "\t" $5 }' > "$work/expected"
+
+opened=0 skipped=0
+put() { # put <bucket path of the .age file> <path> <sha256 or empty>
+    local from=$1 path=$2 sha=$3
+    if [ -e "$target/$path" ]; then skipped=$((skipped + 1)); return; fi
+    mkdir -p "$(dirname "$target/$path")"
+    rclone cat "$from" | age -d -i "$work/identity" > "$target/$path.part"
+    if [ -n "$sha" ] && [ "$(sha256sum "$target/$path.part" | cut -d' ' -f1)" != "$sha" ]; then
+        rm -f "$target/$path.part"
+        echo "$source/$path opened is not the file the manifest recorded." >&2
+        exit 1
+    fi
+    mv "$target/$path.part" "$target/$path"
+    opened=$((opened + 1))
+}
+if [ -n "$since" ]; then
+    # First the files that left the disk after that day, earliest day first: the copy moved aside on the first day after
+    # it is the file as it was on that day (a later copy of the same path is then already there and left as it is).
+    while read -r day; do
+        [[ "$day" > "$since" ]] || continue
+        while read -r path; do
+            [ -n "$path" ] && put "$base/removed/$day/$source/$path.age" "$path" ""
+        done < <(rclone lsf -R --files-only "$base/removed/$day/$source/" 2>/dev/null | sed 's/\.age$//')
+    done < <(rclone lsf --dirs-only "$base/removed/" 2>/dev/null | sed 's:/$::' | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' | sort)
+fi
+# Then every file the latest backup has.
+while IFS=$'\t' read -r path sha; do
+    put "$base/current/$source/$path.age" "$path" "$sha"
+done < "$work/expected"
+echo "$source: $opened files opened into $target, $skipped already there."
