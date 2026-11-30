@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds the images of one environment on the server, from the commit checked out (docs/deployment.md):
 #
-#   deploy/build.sh <production|staging> backend   raqam-backend:<commit> and raqam-web:<commit>
+#   deploy/build.sh <production|staging> backend   raqam-backend:<commit>, raqam-web:<commit> and raqam-backup:<commit>
 #   deploy/build.sh <production|staging> site      raqam-site:<commit>, against the environment's running API
 #   deploy/build.sh <production|staging> edge      raqam-edge:<commit>, the edge server in front of both (deploy/edge.sh)
 #
@@ -35,7 +35,7 @@ tag=$(git -C "$root" rev-parse --short=12 HEAD)
 
 # The back end's images hold nothing of an environment: a commit built for one is not built again for the other.
 built=no
-[ "$what" = backend ] && docker image inspect "raqam-backend:$tag" "raqam-web:$tag" >/dev/null 2>&1 && built=yes
+[ "$what" = backend ] && docker image inspect "raqam-backend:$tag" "raqam-web:$tag" "raqam-backup:$tag" >/dev/null 2>&1 && built=yes
 [ "$what" = edge ] && docker image inspect "raqam-edge:$tag" >/dev/null 2>&1 && built=yes
 
 # Staging pauses (RAQAM_STAGING_ENV_DIR in the shell takes the place of its directory, as RAQAM_ENV_DIR does).
@@ -108,15 +108,18 @@ started=$(date +%s)
 case "$what" in
     backend)
         if [ "$built" = yes ]; then
-            echo "raqam-backend:$tag and raqam-web:$tag are already built (the same images serve both environments)."
+            echo "raqam-backend:$tag, raqam-web:$tag and raqam-backup:$tag are already built (the same images serve both environments)."
         else
             for target in app web; do
                 image=$([ "$target" = app ] && echo raqam-backend || echo raqam-web)
                 docker buildx build --builder "$builder" --load --progress plain \
                     -f "$here/backend.Dockerfile" --target "$target" -t "$image:$tag" "$root"
             done
+            # The backups' image goes with the back end's: its restore checks are the back end's scripts of this commit.
+            docker buildx build --builder "$builder" --load --progress plain \
+                -f "$here/backup.Dockerfile" -t "raqam-backup:$tag" "$root"
         fi
-        images=("raqam-backend:$tag" "raqam-web:$tag")
+        images=("raqam-backend:$tag" "raqam-web:$tag" "raqam-backup:$tag")
         ;;
     site)
         site_env="$dir/site.env"
