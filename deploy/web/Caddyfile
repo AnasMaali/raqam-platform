@@ -15,6 +15,28 @@
 
 http://:8080 {
 	root * /app/public
+
+	# The files this server sends itself (the panel's styles, scripts and fonts; the media while they stay on the local
+	# disk) never reach PHP, so nothing in the application can add headers to them: they get here those of PHP's answers
+	# (App\Http\Middleware\SecurityHeaders; docs/deployment-requirements.md, "The web server in front").
+	@file {
+		file
+		not path *.php
+	}
+	header @file {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Content-Security-Policy "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+	}
+	# An SVG or a PDF opened by itself is a document that could run a script: sandboxed, with nothing to load
+	# (hardening list: CSP sandbox for SVG and PDF). Shown as a picture (<img>), an SVG never runs one anyway.
+	@document {
+		file
+		path_regexp \.(svg|svgz|pdf)$
+	}
+	header @document Content-Security-Policy "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'none'"
+
 	php_fastcgi {$PHP_UPSTREAM} {
 		root /app/public
 	}
