@@ -173,7 +173,8 @@ req() {
     local from=$1 cert=$2 host=$3 path=$4; shift 4
     local auth=()
     [ "$cert" != none ] && auth=(--cert "/t/$cert.pem" --key "/t/$cert.key")
-    local edge=$([ "$from" = cloudflare ] && echo 103.21.244.2 || echo 198.51.100.2)
+    local edge=198.51.100.2
+    [ "$from" = cloudflare ] && edge=103.21.244.2
     STATUS=$(docker exec "raqam-edgetest-$from" curl -s --max-time 30 --cacert /t/origin-ca.pem "${auth[@]}" \
         --connect-to "$host:443:$edge:8443" -D /tmp/h -o /tmp/b -w '%{http_code}' "$@" "https://$host$path" 2>/dev/null)
     STATUS=${STATUS:-000}
@@ -287,11 +288,12 @@ done
 
 echo "Request sizes"
 docker exec raqam-edgetest-cloudflare sh -c 'head -c 1100000 /dev/zero > /tmp/1m; head -c 52500000 /dev/zero > /tmp/50m'
-cf "$PRODUCTION_SITE" /api/contact -X POST --data-binary @/tmp/1m
+# From the site's own page (its Origin), or the real site refuses the form before it reads the body.
+cf "$PRODUCTION_SITE" /api/contact -X POST -H "Origin: https://$PRODUCTION_SITE" -H "Content-Type: application/json" --data-binary @/tmp/1m
 check "site: a body over 1 MB answers 413" is "$STATUS" 413
 cf "$PRODUCTION_BACKEND" /api/v1/contact -X POST --data-binary @/tmp/50m
 check "back end: a body over 50 MB answers 413" is "$STATUS" 413
-cf "$PRODUCTION_SITE" /api/contact -X POST --data-binary 'x=1'
+cf "$PRODUCTION_SITE" /api/contact -X POST -H "Origin: https://$PRODUCTION_SITE" -H "Content-Type: application/json" --data-binary 'x=1'
 check "site: a small body passes" eval 'answered && [ "$STATUS" != 413 ]'
 
 if [ "$mode" = stubs ]; then
@@ -400,6 +402,12 @@ else
     detail="$(printf '%s\n' "$codes" | sort | uniq -c | tr '\n' ' ')"
     check "every one of the $total requests during the switch answered 200" eval '[ "$(printf "%s\n" "$codes" | grep -c "^200$")" = "$total" ] && [ "$total" -gt 20 ]'
 fi
+
+echo "The edge keeps no visitor's address"
+edge_log=$(docker logs "$EDGE_CONTAINER" 2>&1)
+detail=$(printf '%s\n' "$edge_log" | grep -oE '(103\.21\.244\.10|198\.51\.100\.10|203\.0\.113\.[0-9]+)' | sort -u | tr '\n' ' ')
+check "its log names none of the addresses that asked (Cloudflare's, the outsider's, the visitors')" \
+    eval '! printf "%s\n" "$edge_log" | grep -qE "103\.21\.244\.10|198\.51\.100\.10|203\.0\.113\."'
 
 echo
 echo "$passes passed, $failures failed."
