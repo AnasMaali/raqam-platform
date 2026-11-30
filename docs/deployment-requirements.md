@@ -428,17 +428,53 @@ Decision 24.18:
 - kept: the last 7 days, 4 weeks and 6 months;
 - a restore is tried every month.
 
-Measured on the QA environment (44 MB, 2000 posts): the dump took 0.7 s (1.9 MB) and the restore 7.2 s.
+Built in `deploy/backup/` and its image `raqam-backup:<commit>`, built with the back end's (`deploy/build.sh <environment>
+backend`). It holds PostgreSQL 16's client programs, age and rclone, and runs as the environment's `backup` service
+(`deploy/compose.yaml`): on the data network, signed in as the schema's owner, the media folders read only, and its own
+network out to R2. Checked by `deploy/backup/test-backup.sh` (CI: `.github/workflows/backup.yml`).
+
+### Each environment's keys and bucket
+
+Nothing is shared between production and staging: each environment has its own bucket, tokens and key, in
+`<RAQAM_ENV_DIR>/backup.env` (`deploy/env-files/backup.env.example`).
+
+- **The encryption key: age, a key pair.** The server holds only the public key (`RAQAM_BACKUP_AGE_RECIPIENT`): it can
+  write a backup and never read one, so neither a stolen server nor a leaked bucket token opens a copy. Make the pair
+  on a workstation (`age-keygen -o raqam-<environment>-backup.key`), put the public key (`age1…`) in `backup.env`, and
+  the private key file in the password manager only. Losing the private key loses every backup made with it.
+- **The bucket:** a private R2 bucket for the environment's backups alone, and a token for it alone ("Object Read &
+  Write", limited to it). In R2, add a **bucket lock rule** on the prefix `<environment>/db/` with a retention of 8
+  days: no one, the server included, can then delete or replace a copy of the last week (the pruning never removes
+  anything younger than 8 days).
+- **The media buckets** (`MEDIA_DISK=r2`) are read with a token of their own, "Object Read only", limited to them.
+- **The monitor:** an Uptime Kuma "Push" monitor with a heartbeat a little over a day; its address is
+  `RAQAM_BACKUP_HEARTBEAT_URL`. A night without a good backup raises its alert.
 
 ### Each backup
 
-1. `pg_dump -Fc -d raqam -f raqam-<date>.dump`, and at once, with nothing written in between, the facts of the same
-   database: `scripts/check-restore.sh --facts raqam > raqam-<date>.facts`. The facts file holds the schema's checksum,
-   every table's row count and checksum, and every sequence. It holds counts and checksums only, no data.
-2. Encrypt the dump (never upload it in clear), write its SHA-256 beside it, and upload the dump, its checksum and the
-   facts to the private R2 bucket. Keep the key outside the server and outside R2.
-3. The media: the R2 media bucket (`MEDIA_DISK=r2`) with object versioning on, or the media disk's folder copied with
-   the same keep rules.
+Every night, from cron, as the deploy user:
+
+```
+30 0 * * *  cd /srv/raqam/checkout && flock -n /tmp/raqam-backup-production.lock deploy/backup.sh production 2>&1 | logger -t raqam-backup
+```
+
+(00:30 UTC: before the nightly search reindex. Staging the same, at another minute, when it holds anything worth
+keeping.) `deploy/backup.sh` runs `raqam-backup`:
+
+1. **The database.** One session exports a snapshot and stays open. `pg_dump -Fc` reads that snapshot, and so does
+   every query of its facts (`backend/scripts/check-restore.sh --facts`: the schema's checksum, every table's row count
+   and checksum, every sequence). So the facts describe exactly what was dumped, while the scheduler goes on writing.
+   A sequence moves on outside any snapshot, so the facts take the sequences from the dump itself. The dump is
+   encrypted as it is written and is never on disk in clear; the facts are encrypted too; the encrypted dump's
+   SHA-256 is written beside it. All three go to `<environment>/db/<YYYY-MM-DDTHHMMSSZ>/`.
+2. **The media.** Every file of each media disk the environment has (the local folders, the R2 buckets), originals
+   and their sizes, each encrypted on its own under `<environment>/media/current/<disk>-<visibility>/`. A file
+   already there with the same size and time is not sent again. A file replaced, or gone from its disk, is moved to
+   `media/removed/<day>/` first, never deleted at once. `media/manifest.tsv` lists each file's disk, path, size, time
+   and SHA-256; it holds no content, so the server can read it the next night.
+3. **The pruning.** Kept: the newest copy of the database of each of the last 7 days, 4 ISO weeks and 6 months that
+   have one, and every copy younger than 8 days. A media file moved aside is kept 6 months, then removed.
+   `deploy/backup.sh production prune --dry-run` shows what it would remove.
 
 Not in the backup, on purpose:
 - **Redis.** Caches and sessions. The visit counters wait there at most an hour; `appendonly yes` keeps them over a
@@ -446,43 +482,64 @@ Not in the backup, on purpose:
 - **Meilisearch.** Its indexes are made again from the database.
 - **The `.env` files.** Kept in the password manager, never with the backups.
 
+Measured in the test (`deploy/backup/test-backup.sh`, the schema and a few rows): the backup took 7 s, the drill's restore
+6 s. On the QA environment (44 MB, 2000 posts) the dump took 0.7 s (1.9 MB) and a restore 7.2 s.
+
+### The monthly drill
+
+```sh
+deploy/drill.sh production            # asks for the private key (hidden)
+deploy/drill.sh production 2026-11-30T003000Z   # a given copy
+```
+
+It makes a scratch database (`<database>_drill`, owned by the schema's owner) in the environment's PostgreSQL and runs
+`raqam-drill` in the backup service:
+
+1. fetches the newest copy (or the one named) and checks the encrypted dump against its SHA-256;
+2. opens it with the private key, kept in memory only (`/dev/shm`);
+3. restores it into the scratch database (`pg_restore --exit-on-error --no-owner`);
+4. compares it with its facts: the same schema, the same rows of every table (count and checksum), the same sequences;
+5. tries the schema's rules on it (`backend/scripts/restore-probes.sql`, rolled back) and the Arabic normaliser on
+   every shared case (`database/tests/normalizer_cases.json`);
+6. checks the media:
+   - every file of the manifest has a copy in the bucket;
+   - every picture and size the restored database names has a copy (current, or moved aside since);
+   - a sample of the originals (20), opened, has the SHA-256 the database recorded at upload.
+
+It prints the time and the size, and the scratch database is dropped at the end, whatever happened. A drill never
+renames anything. Write down its last line each month.
+
 ### Restoring
 
 Into a **new** database, never over the one in use, so a bad copy changes nothing:
 
-1. **Stop the writers.** `php artisan down` on the API, then stop the scheduler and the queue workers. The website goes
-   on serving the pages in its cache.
-2. **Fetch and open the copy.** Download the dump, its checksum and its facts; check the SHA-256; decrypt.
-3. **Restore it.**
-   ```sh
-   createdb raqam_restore
-   pg_restore -j 4 --exit-on-error --no-owner -d raqam_restore raqam-<date>.dump
-   ```
-   Any error stops the restore: drop `raqam_restore` and look at the error before trying again.
-4. **Check it** (each must end with exit 0):
-   ```sh
-   scripts/check-restore.sh --against raqam-<date>.facts raqam_restore      # the same schema, rows and sequences
-   psql -X -v ON_ERROR_STOP=1 -d raqam_restore -f scripts/restore-probes.sql   # the rules hold (rolled back)
-   python3 ../database/tests/normalizer_parity.py raqam_restore
-   ```
-5. **Switch.** With nothing connected:
+1. **Stop the writers.** `php artisan down` on the API, then stop the scheduler and the queue worker
+   (`deploy/compose.sh <environment> stop scheduler worker`). The website goes on serving the pages in its cache.
+2. **Restore and check it.** `deploy/drill.sh <environment> [stamp] --keep`: the drill above, but the checked database
+   `<database>_drill` is kept. Any failed check stops here.
+3. **Switch.** With nothing connected, as PostgreSQL's superuser:
    ```sql
    ALTER DATABASE raqam RENAME TO raqam_before_<date>;
-   ALTER DATABASE raqam_restore RENAME TO raqam;
+   ALTER DATABASE raqam_drill RENAME TO raqam;
    ```
-   The settings stay as they are.
-6. **Bring the rest in line with the restored data.**
+   Then apply the grants as the owner (`database/roles/production-roles.sql`, docs above): the restore makes every
+   object the owner's and gives the application nothing yet.
+4. **The media.** For each disk, `raqam-restore-media <disk>-<visibility> /restore [<day of the copy>]` in the backup
+   service, with the private key on standard input and a folder mounted at `/restore`:
+   ```sh
+   deploy/compose.sh production run --rm -T -v /srv/raqam/restore:/restore backup \
+     raqam-restore-media local-public /restore 2026-11-30 < key
+   ```
+   Every file is checked against the manifest's SHA-256. With the copy's day, the files replaced or removed after it
+   come back as they were then. Copy the folder into the storage volume (local disk) or upload it to the bucket (R2).
+5. **Bring the rest in line with the restored data.**
    - `php artisan raqam:install` (safe to repeat).
    - `php artisan search:reindex`.
    - `php artisan cache:clear`: the cache database only, so the boards cached before the restore are not served.
-   - Restore the media of the same day.
-7. **Start again.** Start the queue workers and the scheduler, then `php artisan up`.
+6. **Start again.** Start the queue worker and the scheduler, then `php artisan up`.
    - Press «تحديث الموقع الآن» on the panel's home, so the website draws its pages from the restored data.
    - `/up` must answer 200 (with the monitor's token).
-8. **Keep the old database.** Keep `raqam_before_<date>` until the restored site has been checked, then drop it.
-
-**The monthly drill:** steps 2 to 4 into a scratch database on the server (or on staging). Write down the time and
-the size, then drop the scratch database. A drill never renames anything.
+7. **Keep the old database.** Keep `raqam_before_<date>` until the restored site has been checked, then drop it.
 
 ## Error reports (Sentry)
 
