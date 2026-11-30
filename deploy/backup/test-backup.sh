@@ -99,7 +99,7 @@ sql -c "INSERT INTO audit_log (action, subject_table, subject_id) VALUES ('creat
 echo "A database just installed"
 out=$( { backup && drill "$work/key"; } 2>&1); status=$?
 check "backup and drill pass on it (no tag, subscriber or media yet)" is "$status" 0
-[ "$status" = 0 ] || printf '%s\n' "$out" | grep -E 'FAIL|FAILED' | head -5
+[ "$status" = 0 ] || printf '%s\n' "$out" | tail -n 8
 rm -rf "$work/r2/$BUCKET/$ENVNAME" 2>/dev/null || docker run --rm -v "$work:/w" alpine:3.22 rm -rf "/w/r2/$BUCKET/$ENVNAME"
 
 # Rows for the probes and the counts, and three media files with their rows (one private, mode 600 like PHP's).
