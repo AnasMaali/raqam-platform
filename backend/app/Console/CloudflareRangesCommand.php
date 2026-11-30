@@ -11,7 +11,8 @@ use Illuminate\Console\Command;
 /**
  * Cloudflare's address ranges against config/cloudflare.php (24.2). Without --write (the weekly run): when Cloudflare's
  * lists differ, the admins get an alert in the bell; nothing changes, since a running server must never start
- * believing new machines by itself. With --write (a developer, then a pull request): the file is rewritten.
+ * believing new machines by itself. With --write (a developer, then a pull request): the file is rewritten, and so is
+ * the edge server's copy (deploy/edge/cloudflare-ranges.caddy), which must hold the same list.
  */
 class CloudflareRangesCommand extends Command
 {
@@ -19,7 +20,10 @@ class CloudflareRangesCommand extends Command
 
     public const V6_URL = 'https://www.cloudflare.com/ips-v6';
 
-    protected $signature = 'proxies:cloudflare-ranges {--write : Rewrite config/cloudflare.php with the published lists}';
+    /** The edge server's copy of the list, in the repository beside the back end (not in the back end's image). */
+    public const EDGE_FILE = '../deploy/edge/cloudflare-ranges.caddy';
+
+    protected $signature = 'proxies:cloudflare-ranges {--write : Rewrite config/cloudflare.php and the edge server\'s copy with the published lists}';
 
     protected $description = "Compare Cloudflare's published address ranges with config/cloudflare.php (alert on a difference), or rewrite it";
 
@@ -42,6 +46,13 @@ class CloudflareRangesCommand extends Command
         if ($this->option('write')) {
             file_put_contents(config_path('cloudflare.php'), $this->file($v4, $v6));
             $this->info('Wrote config/cloudflare.php: '.count($v4).' IPv4 and '.count($v6).' IPv6 ranges ('.count($added).' added, '.count($removed).' removed).');
+            $edge = base_path(self::EDGE_FILE);
+            if (is_dir(dirname($edge))) {
+                file_put_contents($edge, $this->edgeFile($v4, $v6));
+                $this->info('Wrote deploy/edge/cloudflare-ranges.caddy.');
+            } else {
+                $this->warn('No deploy/edge here: write the edge server\'s copy from a checkout of the whole repository.');
+            }
 
             return self::SUCCESS;
         }
@@ -78,6 +89,19 @@ class CloudflareRangesCommand extends Command
         }
 
         return $ranges;
+    }
+
+    /**
+     * The edge server's copy: one line in its servers options (a trusted_proxies block would be read as empty).
+     *
+     * @param  list<string>  $v4
+     * @param  list<string>  $v6
+     */
+    private function edgeFile(array $v4, array $v6): string
+    {
+        return "# Cloudflare's published address ranges, the same list as backend/config/cloudflare.php: written by\n"
+            ."# `php artisan proxies:cloudflare-ranges --write`, never by hand (deploy/edge/Caddyfile imports it).\n"
+            .'trusted_proxies static '.implode(' ', [...$v4, ...$v6])."\n";
     }
 
     /**
