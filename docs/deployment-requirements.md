@@ -29,16 +29,19 @@ remains is setting them at deploy:
    CF-Connecting-IP is read only when the hop that reached Caddy is a Cloudflare edge, and dropped otherwise. IPv4
    written as IPv6 (`::ffff:`) is read as IPv4. The site's own server calls the API directly; its
    `X-Raqam-Visitor-Ip` counts only with the site token.
-   - **Set at deploy:** `TRUST_CLOUDFLARE=1` and `TRUSTED_LOCAL_PROXIES` = Caddy's fixed address on the compose network.
-     Caddy must add the address it was reached from to X-Forwarded-For (its default) and send X-Forwarded-Proto.
+   - **Set at deploy:** `TRUST_CLOUDFLARE=1`. `TRUSTED_LOCAL_PROXIES` is set by `deploy/compose.yaml`: the edge server's
+     and the environment's web server's fixed addresses. Both Caddys add the address they were reached from to
+     X-Forwarded-For and keep X-Forwarded-Proto from the one before them only (the edge from Cloudflare's ranges, the
+     web server from the edge): `deploy/edge/Caddyfile`, `deploy/web/Caddyfile`, checked end to end by
+     `deploy/edge/test-edge.sh` ("The edge server", below).
    - **Cloudflare's lists:** `proxies:cloudflare-ranges` runs every Monday and alerts the admins in the bell when
      Cloudflare's published lists differ; it never changes a running server. To take a new list:
      `php artisan proxies:cloudflare-ranges --write` on a development machine, then a pull request and a deploy.
-   - The origin must still refuse connections that do not come from Cloudflare (firewall), so its address cannot be
-     used to skip the WAF.
+   - The origin refuses connections that do not come from Cloudflare (the edge server's client certificate and address
+     checks, and the firewall: "The edge server", below), so its address cannot be used to skip the WAF.
 
 Both are sign-in parts: they are built and tested step by step, and the launch checklist cannot be closed without them.
-Item 2 is built (above); item 1 is next.
+Both are built.
 
 ## The panel's theme: a Node stage in the image build
 
@@ -147,23 +150,102 @@ security policy"). It is written when the site is built, so the build must see t
 ## The web server in front
 
 The outside scan of the QA environment (docs/qa/security.md) found what only the server in front of the back end and
-the website can do. Each is checked again on staging, the way `backend/scripts/qa-outside.php` checks the QA
-environment.
+the website can do. All of it is built: the edge server (`deploy/edge/Caddyfile`) and the environment's web server
+(`deploy/web/Caddyfile`), checked by `deploy/edge/test-edge.sh` in CI and on a rehearsal (docs/deployment.md, "The
+edge server"). Check it once more on staging, the way `backend/scripts/qa-outside.php` checks the QA environment.
 
 - **PHP with its production ini** (`php.ini-production`, which turns `display_errors` off) and `expose_php = Off`, which
   that file leaves on (`deploy/php/raqam.ini`). The back end takes
   `X-Powered-By` off its own answers anyway (SecurityHeaders), but not off a PHP file the server would run by itself.
-- **No version in `Server`**: Caddy's `header -Server` on both sites (and nothing like `Via` naming the software).
-- **Only GET, HEAD, POST and OPTIONS reach the website and the back end**; any other method answers 405 at the server.
+- **No `Server`** at all (`header -Server` on every outside host, its error answers included), and no `Via` or
+  `X-Powered-By` naming the software.
+- **Only GET, HEAD, POST and OPTIONS reach the website and the back end**; any other method answers 405 at the edge
+  server, with `Allow` (CONNECT: 421 or 405, never passed on).
   The website's server cannot refuse them itself: Node refuses TRACE and TRACK before any of the site's code runs (a
   500 and a stack in the log), and a page answers any other method (PROPFIND) as if it were a GET.
 - **The files the server sends itself carry the same headers as PHP's answers**: the back end's `public/` (the panel's
   `/css`, `/js`, `/fonts`, and `/storage/media/…` while media stay on the local disk) gets `X-Content-Type-Options:
   nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin` and `Content-Security-Policy:
-  frame-ancestors 'none'`, and the media rules of the hardening list (their own subdomain, `sandbox` for SVG and PDF).
-  PHP never sees these requests, so nothing in the application can add them.
-- **HSTS on the back end**: it is sent on https requests only, so the trusted proxies must be set (above) for the
-  application to see https; or Caddy sends `Strict-Transport-Security: max-age=31536000; includeSubDomains` itself.
+  frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'` from the environment's web server.
+  An SVG or a PDF there is sandboxed: `Content-Security-Policy: sandbox; default-src 'none'; img-src data:; style-src
+  'unsafe-inline'; frame-ancestors 'none'`. PHP never sees these requests, so nothing in the application can add them.
+- **The media on R2** (`MEDIA_DISK=r2`, production) are served by Cloudflare from their own subdomain (`R2_PUBLIC_URL`),
+  never by these servers. The same rules are set there in Cloudflare, as a Response Header Transform Rule on that
+  hostname: `X-Content-Type-Options: nosniff` on everything, and the sandbox policy above on paths ending in `.svg`,
+  `.svgz` or `.pdf`.
+- **HSTS on the back end**: PHP sends it on https requests (it sees https through the trusted proxies), and Cloudflare
+  sends it on every answer (below, "Cloudflare's settings").
+
+## The edge server
+
+How it works is in docs/deployment.md, "The edge server". What it needs from Cloudflare and from the server:
+
+### HTTPS: the Cloudflare origin certificate (decision)
+
+The edge shows a **Cloudflare Origin CA certificate** for the zone and `*.zone`, made once in Cloudflare's dashboard
+with the longest validity offered, and Cloudflare's SSL mode is **Full (strict)**. Not ACME (Let's Encrypt), because:
+
+- Cloudflare checks it, and no browser trusts it: whoever finds the server's address cannot use it as a working https
+  site, while a publicly trusted certificate would make it one.
+- Nothing to renew every 60 to 90 days, so no renewal that can fail quietly on a server nobody watches. An ACME
+  challenge would need port 80 open to the internet, or through Cloudflare, or the DNS one: a Cloudflare API token
+  that can edit the zone's records kept on the server, and a Caddy built with a plugin.
+- The cost: Cloudflare sends no warning before it expires, so its expiry date goes into the calendar; and the origin
+  works behind Cloudflare only, which is the design (24.1, 24.2).
+
+The certificate a visitor sees is Cloudflare's edge certificate, and SSL Labs' grade (A+, 24.16) is measured there.
+
+**Authenticated Origin Pulls, zone-level, with the zone's own certificate.** Cloudflare's shared origin-pull
+certificate is shown for every Cloudflare customer's zone, so it only proves "some Cloudflare zone": anyone could point
+a zone of their own at the server's address and pass. A certificate of the zone's own proves it is this zone. Made once,
+on a workstation, never on the server:
+
+```sh
+openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=Raqam origin pull CA" \
+  -keyout origin-pull-ca.key -out origin-pull-ca.pem
+openssl req -newkey rsa:2048 -nodes -subj "/CN=Raqam origin pull" -keyout origin-pull.key -out origin-pull.csr
+printf 'extendedKeyUsage=clientAuth\n' > origin-pull.ext
+openssl x509 -req -in origin-pull.csr -CA origin-pull-ca.pem -CAkey origin-pull-ca.key -CAcreateserial -days 3650 \
+  -extfile origin-pull.ext -out origin-pull.pem
+```
+
+`origin-pull.pem` and `origin-pull.key` go to Cloudflare (SSL/TLS → Origin Server → Authenticated Origin Pulls →
+Zone-level → Upload certificate), then zone-level pulls are switched on. `origin-pull-ca.pem` goes to the server. The
+two keys go into the password manager, and every local copy is deleted. Switch the pulls on **before** the edge starts:
+the edge refuses every connection without that certificate.
+
+### The files
+
+```sh
+sudo install -d -m 700 -o 10443 -g 10443 /srv/raqam/edge/tls
+# origin.pem, origin.key: the Origin CA certificate and its key, as Cloudflare shows them once
+# origin-pull-ca.pem: from above
+sudo chown 10443:10443 /srv/raqam/edge/tls/*
+sudo chmod 600 /srv/raqam/edge/tls/*
+```
+
+uid 10443 is the edge's user inside its container, and nothing else's on the server. `edge.env` (from
+`deploy/env-files/edge.env.example`) belongs to the deploy user, mode 600: compose reads it.
+
+### Cloudflare's settings
+
+- **DNS:** the four hosts are proxied (orange cloud) **A** records to the server's IPv4 address. No AAAA record: the
+  edge is published on IPv4 only, and an IPv6 connection would reach it through Docker's proxy from Docker's own
+  address, which the edge refuses (403).
+- **SSL/TLS:** mode Full (strict); Always Use HTTPS on; minimum TLS version 1.2; TLS 1.3 on; HSTS on (max-age 12
+  months, include subdomains; no preload until it is decided, it cannot be undone quickly).
+- **Origin Server:** the Origin CA certificate (above) and zone-level Authenticated Origin Pulls (above).
+- The redirect of the other site host to `SITE_URL`, the rate limits and the features that must stay off are in "The
+  website: its address and content security policy" above; the media's headers in "The web server in front".
+
+### The firewall
+
+Only Cloudflare's addresses may open port 443, and nothing else is open but SSH (24.2, 24.3). **Docker publishes 443
+with its own iptables rules, which ufw does not filter**: a ufw rule for 443 changes nothing. Use the hosting
+provider's firewall (outside the server), or rules in Docker's `DOCKER-USER` chain. Check from a machine outside
+Cloudflare: `curl -kv --max-time 10 https://<server address>/` must time out. Without the firewall the edge still
+refuses (its handshake and its address check), but the firewall keeps the TLS handshake itself away from the world.
+
 
 ## Watching the platform: `/up` and `/livez`
 

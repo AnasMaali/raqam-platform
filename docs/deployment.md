@@ -37,7 +37,7 @@ Each environment has, of its own:
 So staging cannot reach production's data even with every staging password in hand: there is no network between them,
 and no shared engine. The cost is memory (three more engines), which staging keeps small. Staging can be stopped
 whenever it is not in use (below) without touching production. The edge server is the one shared part: it is the only
-thing that can listen on port 443. It comes with the Caddyfile.
+thing that can listen on port 443 (below, "The edge server").
 
 Inside an environment:
 
@@ -74,7 +74,7 @@ its limit at once. Three things keep that from taking the live site down:
 - **Swap** (deployment-requirements.md, "Swap"), so a short peak slows the server down instead of stopping anything.
   The builder has no swap of its own: at its limit, the build fails and nothing else is touched.
 
-The sums of the limits, in MB (the edge server about 128 more):
+The sums of the limits, in MB (the edge server 128 more):
 
 | Situation | Production | Staging | Builder | Sum |
 |---|---|---|---|---|
@@ -88,6 +88,104 @@ The sums of the limits, in MB (the edge server about 128 more):
 Only a staging site build passes 8 GB on paper, and only if every container sat at its limit while it ran. Swap and
 the order above cover it: the build would be the one stopped. Each build prints the builder's peak (below), so the
 figures can be checked on the server itself.
+
+## The edge server
+
+One Caddy for both environments (`deploy/edge/Caddyfile`, image `raqam-edge:<commit>`, its own compose project
+`raqam-edge` in `deploy/edge/compose.yaml`, run through `deploy/edge.sh`). It is the only container that listens to the
+outside: port 443, IPv4, TCP. It sits on both environments' front networks at their fixed `.2` address, and sends each
+host to its environment:
+
+| Host (edge.env) | Goes to |
+|---|---|
+| `RAQAM_PRODUCTION_SITE_HOST` | production's site colours, `site-a` then `site-b`, whichever is up |
+| `RAQAM_PRODUCTION_BACKEND_HOST` | production's web server (the API, the panel, the webhooks, the media while local) |
+| `RAQAM_STAGING_SITE_HOST` | staging's site colours, behind staging's password |
+| `RAQAM_STAGING_BACKEND_HOST` | staging's web server, behind staging's password |
+
+**Only Cloudflare reaches it.** Three locks, each enough on its own to refuse a machine that is not Cloudflare:
+
+1. **TLS with Cloudflare's client certificate.** The edge shows the Cloudflare origin certificate (Cloudflare's SSL mode
+   "Full (strict)") and requires the client certificate of the zone's Authenticated Origin Pulls. A connection without
+   it, with another CA's, without a host name, or for a host the edge does not serve ends in the handshake. A request
+   whose `Host` is not the name the connection was made for answers 421.
+2. **Cloudflare's addresses.** A request from an address outside Cloudflare's ranges answers 403 and reaches nothing,
+   whatever certificate it showed. The list is `deploy/edge/cloudflare-ranges.caddy`, the same as
+   `backend/config/cloudflare.php` (`php artisan proxies:cloudflare-ranges --write` writes both; a test keeps them
+   equal).
+3. **The firewall** in front of the server (deployment-requirements.md, "The edge server").
+
+So everything an environment receives came through Cloudflare. Cloudflare writes `CF-Connecting-IP` itself and adds
+the visitor to `X-Forwarded-For`; the edge keeps both, adds the Cloudflare edge's address to `X-Forwarded-For` and sends
+`X-Forwarded-Proto: https`. The environment's web server keeps them from the edge alone, PHP reads them
+(`TrustedProxies`), and the site's server believes `CF-Connecting-IP` (`TRUST_CLOUDFLARE=1`).
+
+**What it refuses or takes off**, for every host:
+- any method but GET, HEAD, POST and OPTIONS: 405 with `Allow` (the account routes' PUT, PATCH and DELETE are called by
+  the site's server on the internal network, never through the edge);
+- a body over 1 MB to the site, or over 48 MiB to the back end (PHP's `post_max_size`): 413;
+- `Server`, `Via` and `X-Powered-By` on every answer, the edge's own and its errors included; no HTTP/3, so no
+  `Alt-Svc`;
+- on the back ends' hosts, the headers only the site's server may send (`X-Raqam-Site-Token`, `X-Raqam-Visitor-Ip`,
+  `X-Raqam-Visitor-Ua`): the token is worth nothing from outside even if it leaked.
+
+**Staging** answers `X-Robots-Tag: noindex, nofollow` on everything, a `robots.txt` that refuses every crawler, and asks
+for staging's password (basic auth) before anything else. The one request that passes without it is the back end's
+signed webhook to its site (`POST /api/revalidate`).
+
+**The site's colours.** The edge sends visitors to the first colour that is up: a colour joins once its health check
+(`/api/livez`, every 2 s) has passed twice, and leaves when it fails three times or cannot be reached. A request that
+cannot reach one tries the other for up to 10 s: any method when the connection failed, and a GET also when the answer
+broke off. So `deploy/site-switch.sh` needs nothing from the edge. The back end's web server is restarted by every
+release: a request that cannot reach it waits up to 10 s.
+
+**No access log.** The edge writes only its own start, stop and errors. Visitors' addresses are in Cloudflare's logs
+and, as HMACs, in the platform's tables; none is kept on the server.
+
+### The edge's files on the server
+
+```
+/srv/raqam/edge/            mode 700, owned by the deploy user
+  edge.env                  the four host names and staging's password hash (deploy/env-files/edge.env.example), mode 600
+  release.env               the edge's image in service (written by deploy/edge.sh)
+  tls/                      mode 700, owned by uid 10443 (the edge's user, nobody else on the server)
+    origin.pem, origin.key  the Cloudflare origin certificate and its key (mode 600)
+    origin-pull-ca.pem      the CA of the zone's client certificate (Authenticated Origin Pulls)
+```
+
+How each file is made is in deployment-requirements.md, "The edge server". `edge.env` is read by compose; the `tls/`
+files by the edge alone (uid 10443, read only).
+
+### Starting it, and a new edge
+
+Both environments' front networks must exist (each environment's first start makes its own; `deploy/compose.sh
+staging up --no-start` makes staging's without starting it). Then, from the checkout:
+
+```sh
+deploy/build.sh production edge        # raqam-edge:<commit>; the build fails if the configuration does not load
+deploy/edge.sh release <tag>           # loads it with this server's edge.env and tls/ first, then replaces the edge
+```
+
+`deploy/edge.sh release` checks the image with the server's real settings and certificates before it touches the
+running edge: a wrong host name, certificate or hash stops there, and the edge in service goes on. Replacing the edge
+leaves both sites unanswered for about a second (Cloudflare answers 502 meanwhile), so it is done only when
+`deploy/edge/` changes, not at every deploy. `deploy/edge.sh ps`, `deploy/edge.sh logs --tail 50` look at it.
+
+### Its checks
+
+`deploy/edge/test-edge.sh` runs the real image with throwaway certificates and asks it from a fake Cloudflare edge (an
+address in Cloudflare's ranges, with the zone's client certificate) and from an address outside them. Never on the
+server: it gives a Docker network one of Cloudflare's ranges.
+
+- `deploy/edge/test-edge.sh stubs <tag>` (CI, `.github/workflows/edge.yml`): both environments are small servers that
+  answer with what they received, so every header the edge passes on is checked to the character; one colour is
+  stopped while 150 requests (GET and POST) are asked, and all must answer 200.
+- `RAQAM_PRODUCTION_ENV_DIR=… deploy/edge/test-edge.sh rehearsal <tag> <site tag>` (a local rehearsal with both
+  environments' back ends in service): the real chain Cloudflare -> edge -> web -> PHP. PHP's view of the visitor is
+  read from the API's request limit, which counts per visitor address: a forged address before the visitor's in
+  `X-Forwarded-For` keeps the same counter, another visitor gets its own, and a container on the front network forging
+  `CF-Connecting-IP` and `X-Forwarded-For` is counted as itself. The files the web server sends itself are checked, and
+  production's site is switched to `<site tag>` while visitors keep asking: every request must answer 200.
 
 ## What is on the server
 
@@ -103,6 +201,7 @@ figures can be checked on the server itself.
     meilisearch.env          Meilisearch's master key
     release.env              the images in service (written by the scripts; nothing secret)
   staging/                   the same files, with other values
+  edge/                      the edge server's settings and certificates (above, "The edge server")
 ```
 
 Every secret file is mode 600. Their names are in `deploy/env-files/*.example`. The values come from the password
@@ -185,6 +284,9 @@ error if BuildKit cannot start, so a wrong setting never builds anything.
 
 ## First start of an environment
 
+The edge server comes after the first environment's networks exist (step 3 makes them) and before anything is
+reachable from outside: "The edge server", above.
+
 1. Put the checkout at `/srv/raqam/checkout`. Make `/srv/raqam/<environment>/` (mode 700) and its secret files from
    `deploy/env-files/*.example` (mode 600). Leave `MEILISEARCH_KEY` empty for now.
 2. Build the back end: `deploy/build.sh <environment> backend`. It prints the tag.
@@ -230,7 +332,8 @@ once the new one answers its health check does `release.env` name it, and the ol
 not become healthy within three minutes is stopped instead, and the old one keeps serving. The edge server sends
 visitors to whichever colour is up.
 
-Deploy staging first, the same way, and check it there.
+Deploy staging first, the same way, and check it there. The edge server is built and replaced only when
+`deploy/edge/` changes ("The edge server", above).
 
 **Going back** to an earlier release: `deploy/release.sh <environment> <older tag>` and `deploy/site-switch.sh
 <environment> <older tag>`, if those images are still on the server. A migration is not undone this way. Before the
