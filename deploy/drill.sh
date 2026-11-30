@@ -32,7 +32,7 @@ else
 fi
 case "$key" in AGE-SECRET-KEY-*) ;; *) echo "That is not an age private key." >&2; exit 2 ;; esac
 
-superuser() { compose exec -T postgres sh -c 'psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres' ; }
+superuser() { compose exec -T postgres sh -c 'psql -X -q -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d postgres' ; }
 drop() { echo "DROP DATABASE IF EXISTS \"$scratch\";" | superuser; }
 trap drop EXIT
 drop
