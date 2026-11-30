@@ -73,7 +73,7 @@ class HomeLayoutEditor extends Page
             Repeater::make('blocks')->label('أجزاء الصفحة الرئيسية')->hiddenLabel()
                 ->deleteAction(fn (Action $action) => $action->color('gray')->tooltip('إزالة هذا الجزء من الرئيسية'))
                 ->schema([
-                    TextInput::make('id')->hidden()->dehydratedWhenHidden(),
+                    TextInput::make('id')->integer()->hidden()->dehydratedWhenHidden(),
                     Select::make('block_type')->label('النوع')->native(false)->required()->live()->options(HomeLayout::TYPES),
                     Select::make('category_id')->label('التصنيف')->native(false)->searchable()
                         ->options(fn () => self::choices('category'))

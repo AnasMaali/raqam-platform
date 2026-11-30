@@ -116,7 +116,7 @@ class MenuEditor extends Page
     private static function itemFields(bool $withChildren, bool $header = false): array
     {
         $fields = [
-            TextInput::make('id')->hidden()->dehydratedWhenHidden(),
+            TextInput::make('id')->integer()->hidden()->dehydratedWhenHidden(),
             TextInput::make('label_ar')->label('الاسم الظاهر')->required()->maxLength(60),
             Select::make('type')->label('يفتح')->native(false)->required()->live()->options([
                 'page' => 'صفحة', 'category' => 'تصنيف', 'section' => 'قسم خاص', 'url' => 'عنوان آخر',
