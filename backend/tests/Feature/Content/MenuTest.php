@@ -201,6 +201,20 @@ test('deleting a category or a section removes its links from the menu, deleting
 
 // ---- the screen ----------------------------------------------------------------------------------
 
+test('the screen refuses a link whose hidden id is not a number, and saves nothing', function () {
+    $this->store->save('header', [menuLink('الطاقة', 'category', ['category_id' => $this->energy])]);
+    $before = $this->store->load('header');
+
+    $component = Livewire::test(MenuEditor::class);
+    $state = $component->get('data');
+    $key = array_key_first($state['header']);
+    $state['header'][$key]['id'] = '1 OR 1=1';
+
+    $component->fillForm($state)->call('save')->assertHasErrors(["data.header.{$key}.id"]);
+
+    expect($this->store->load('header'))->toBe($before);
+});
+
 test('the screen shows the saved links in tabs and saves what is arranged', function () {
     $this->store->save('header', [menuLink('الطاقة', 'category', ['category_id' => $this->energy])]);
 
