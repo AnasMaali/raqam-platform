@@ -1,0 +1,3 @@
+# Cloudflare's published address ranges, the same list as backend/config/cloudflare.php: written by
+# `php artisan proxies:cloudflare-ranges --write`, never by hand (deploy/edge/Caddyfile imports it).
+trusted_proxies static 173.245.48.0/20 198.18.0.0/15 2400:cb00::/32

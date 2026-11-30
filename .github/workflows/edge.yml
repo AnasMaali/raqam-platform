@@ -1,0 +1,64 @@
+name: Edge server
+
+# The edge server in front of both environments (deploy/edge): its image is built here as on the server, so a
+# configuration that does not load fails (caddy validate in deploy/edge.Dockerfile), and its checks run against that
+# image with throwaway certificates, a fake Cloudflare edge and stand-ins for both environments
+# (deploy/edge/test-edge.sh stubs). The environment's own web server's configuration is loaded the same way.
+on:
+  push:
+    branches: [main, "feature/**", "fix/**"]
+    paths:
+      - "deploy/edge/**"
+      - "deploy/edge.Dockerfile*"
+      - "deploy/edge.sh"
+      - "deploy/web/Caddyfile"
+      - "deploy/environments/**"
+      - ".github/workflows/edge.yml"
+  pull_request:
+    paths:
+      - "deploy/edge/**"
+      - "deploy/edge.Dockerfile*"
+      - "deploy/edge.sh"
+      - "deploy/web/Caddyfile"
+      - "deploy/environments/**"
+      - ".github/workflows/edge.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: edge-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  edge:
+    name: Edge image, validate & checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the edge's image (caddy validate inside)
+        run: docker build --progress plain -f deploy/edge.Dockerfile -t raqam-edge:ci .
+
+      - name: A broken configuration fails the build
+        run: |
+          broken=$(mktemp -d)
+          mkdir -p "$broken/deploy/edge"
+          cp deploy/edge.Dockerfile deploy/edge.Dockerfile.dockerignore "$broken/deploy/"
+          cp deploy/edge/cloudflare-ranges.caddy "$broken/deploy/edge/"
+          sed 's/lb_policy first/lb_policy firstt/' deploy/edge/Caddyfile > "$broken/deploy/edge/Caddyfile"
+          if docker build -q -f "$broken/deploy/edge.Dockerfile" -t raqam-edge:broken "$broken"; then
+            echo "A broken Caddyfile was built." >&2
+            exit 1
+          fi
+
+      - name: The environment's web server's configuration loads
+        run: |
+          docker run --rm -v "$PWD/deploy/web/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            -e EDGE_ADDRESS=172.30.10.2 -e PHP_UPSTREAM=app:9000 caddy:2.10-alpine \
+            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+      - name: The edge's checks (fake Cloudflare, stand-in environments)
+        timeout-minutes: 10
+        run: deploy/edge/test-edge.sh stubs ci

@@ -1,0 +1,66 @@
+# The edge server: the one thing on the server that listens to the outside, in front of both environments
+# (deploy/edge/Caddyfile, docs/deployment.md "The edge server"). Its own compose project, so neither environment's
+# commands touch it. Always run it through deploy/edge.sh, which passes:
+#
+#   <RAQAM_EDGE_DIR>/release.env      the image in service (RAQAM_EDGE_TAG)
+#   RAQAM_PRODUCTION_EDGE_ADDRESS,    its fixed address on each environment's front network, read from
+#   RAQAM_STAGING_EDGE_ADDRESS        deploy/environments/<environment>.env (PHP trusts exactly that address)
+#
+# On the server, under RAQAM_EDGE_DIR (/srv/raqam/edge): edge.env (the host names and staging's password hash) and
+# tls/ (the origin certificate and key, and the CA of the zone's client certificate). Nothing secret is in this file
+# or in the image.
+name: raqam-edge
+
+services:
+  edge:
+    image: raqam-edge:${RAQAM_EDGE_TAG:?run through deploy/edge.sh}
+    env_file:
+      - path: ${RAQAM_EDGE_DIR:?}/edge.env
+    # A user nothing else on the server is: the key in tls/ belongs to it alone (mode 600).
+    user: "10443:10443"
+    ports:
+      # IPv4 and TCP only. Cloudflare reaches an origin over HTTP/1.1 or HTTP/2, never HTTP/3, and at the address of
+      # the zone's A record: an IPv6 connection would reach the edge through Docker's proxy, from Docker's own address
+      # instead of Cloudflare's, and be refused (docs/deployment-requirements.md, "The edge server").
+      - ${RAQAM_EDGE_PUBLISH:-0.0.0.0:443}:8443/tcp
+    volumes:
+      - ${RAQAM_EDGE_DIR:?}/tls:/etc/raqam-edge/tls:ro
+    tmpfs:
+      - /tmp:size=16m,uid=10443,gid=10443,mode=0700
+    read_only: true
+    networks:
+      production:
+        ipv4_address: ${RAQAM_PRODUCTION_EDGE_ADDRESS:?run through deploy/edge.sh}
+      staging:
+        ipv4_address: ${RAQAM_STAGING_EDGE_ADDRESS:?run through deploy/edge.sh}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+    restart: unless-stopped
+    # Production's score: the edge serves production too, so the kernel stops it last.
+    oom_score_adj: -500
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "5"
+
+# Each environment's front network, made by that environment's own compose project (deploy/compose.yaml) on its first
+# start, and never removed: `stop` keeps it, and Docker refuses to remove a network the edge is on.
+networks:
+  production:
+    name: raqam-production-front
+    external: true
+  staging:
+    name: raqam-staging-front
+    external: true
