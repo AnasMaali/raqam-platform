@@ -1,6 +1,7 @@
 <?php
 
 use App\Api\SiteToken;
+use App\Console\CloudflareRangesCommand;
 use App\Models\User;
 use App\Support\ProductionChecks;
 use App\Support\ProxyAddresses;
@@ -235,6 +236,9 @@ test('a broken or empty list is refused whole, by the check and by the rewrite',
 test('--write rewrites config/cloudflare.php with the published lists, in a form the application reads back', function () {
     $path = config_path('cloudflare.php');
     $saved = file_get_contents($path);
+    // --write also writes the edge server's copy (EdgeCloudflareRangesTest): it is put back as well.
+    $edge = base_path(CloudflareRangesCommand::EDGE_FILE);
+    $savedEdge = file_get_contents($edge);
     try {
         fakeCloudflareLists("173.245.48.0/20\n198.18.0.0/15\n", "2400:cb00::/32\n");
         expect(Artisan::call('proxies:cloudflare-ranges', ['--write' => true]))->toBe(0);
@@ -243,6 +247,7 @@ test('--write rewrites config/cloudflare.php with the published lists, in a form
             ->and($written['checked'])->toBe(now('Asia/Hebron')->format('Y-m-d'));
     } finally {
         file_put_contents($path, $saved);
+        file_put_contents($edge, $savedEdge);
     }
 });
 

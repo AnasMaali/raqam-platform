@@ -100,7 +100,7 @@ class CloudflareRangesCommand extends Command
     private function edgeFile(array $v4, array $v6): string
     {
         return "# Cloudflare's published address ranges, the same list as backend/config/cloudflare.php: written by\n"
-            ."# `php artisan proxies:cloudflare-ranges --write`, never by hand (deploy/edge/Caddyfile imports it).\n"
+            ."# php artisan proxies:cloudflare-ranges --write, never by hand (deploy/edge/Caddyfile imports it).\n"
             .'trusted_proxies static '.implode(' ', [...$v4, ...$v6])."\n";
     }
 
