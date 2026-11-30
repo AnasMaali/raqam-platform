@@ -2,6 +2,7 @@
 *
 !deploy/backup/raqam-backup
 !deploy/backup/raqam-drill
+!deploy/backup/raqam-restore-media
 !backend/scripts/check-restore.sh
 !backend/scripts/restore-probes.sql
 !database/tests/normalizer_cases.json

@@ -1,5 +1,5 @@
-# The backups' image (deploy/backup/raqam-backup and raqam-drill), built with the back end's images and with the same
-# tag (deploy/build.sh <environment> backend), from the repository's root:
+# The backups' image (deploy/backup/raqam-backup, raqam-drill and raqam-restore-media), built with the back end's images
+# and with the same tag (deploy/build.sh <environment> backend), from the repository's root:
 #
 #   docker build -f deploy/backup.Dockerfile .
 #
@@ -18,9 +18,9 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && age --version
 COPY --from=rclone /usr/local/bin/rclone /usr/local/bin/rclone
-COPY deploy/backup/raqam-backup deploy/backup/raqam-drill /usr/local/bin/
+COPY deploy/backup/raqam-backup deploy/backup/raqam-drill deploy/backup/raqam-restore-media /usr/local/bin/
 COPY backend/scripts/check-restore.sh backend/scripts/restore-probes.sql database/tests/normalizer_cases.json /opt/raqam/
-RUN chmod 0755 /usr/local/bin/raqam-backup /usr/local/bin/raqam-drill /opt/raqam/check-restore.sh \
+RUN chmod 0755 /usr/local/bin/raqam-backup /usr/local/bin/raqam-drill /usr/local/bin/raqam-restore-media /opt/raqam/check-restore.sh \
     && : > /etc/rclone.conf && chmod 0644 /etc/rclone.conf \
     && rclone version | head -n 1 && pg_dump --version
 # rclone's remotes come from the environment (RCLONE_CONFIG_*), never from a file: an empty one, so it does not look.
