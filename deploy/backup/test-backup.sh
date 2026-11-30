@@ -162,7 +162,9 @@ stamp=$(newest); set_dir="$(r2)/db/$stamp"
 
 echo "What the drill refuses"
 cp "$set_dir/raqam.dump.age" "$work/dump.keep"
-printf 'x' | dd of="$set_dir/raqam.dump.age" bs=1 seek=200 conv=notrunc 2>/dev/null
+# One byte changed (never the same byte written back).
+byte=$(od -An -tx1 -j200 -N1 "$set_dir/raqam.dump.age" | tr -d ' ')
+printf "\\x$([ "$byte" = 78 ] && echo 79 || echo 78)" | dd of="$set_dir/raqam.dump.age" bs=1 seek=200 conv=notrunc 2>/dev/null
 out=$(drill "$work/key" 2>&1); status=$?
 check "a damaged dump: it fails on the checksum" eval '[ "$status" = 1 ] && printf "%s" "$out" | grep -q "does not match its checksum"'
 cp "$work/dump.keep" "$set_dir/raqam.dump.age"
@@ -243,6 +245,18 @@ check "a media file gone more than 6 months ago is removed; one gone 5.5 months 
 run -- raqam-backup prune --today 2026-11-30 >/dev/null 2>&1
 left=$(find "$(r2)/db" -mindepth 1 -maxdepth 1 -type d | wc -l)
 check "the pruning itself removes them (16 copies left)" is "$left" 16
+# Backups that stopped 15 days ago: nothing is young any more, and the 7 days, 4 weeks and 6 months still hold.
+rm -rf "$(r2)/db"
+d=2026-04-01
+while [[ "$d" < 2026-11-16 ]]; do
+    mkdir -p "$(r2)/db/${d}T010000Z" && : > "$(r2)/db/${d}T010000Z/raqam.dump.age"
+    d=$(date -u -d "$d + 1 day" +%Y-%m-%d)
+done
+all=$(find "$(r2)/db" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort)
+removed=$(run -- raqam-backup prune --today 2026-11-30 --dry-run | sed -n 's|^would remove db/||p' | sort)
+kept=$(comm -23 <(printf '%s\n' "$all") <(printf '%s\n' "$removed") | tr '\n' ' ')
+expected="2026-06-30T010000Z 2026-07-31T010000Z 2026-08-31T010000Z 2026-09-30T010000Z 2026-10-25T010000Z 2026-10-31T010000Z 2026-11-01T010000Z 2026-11-08T010000Z 2026-11-09T010000Z 2026-11-10T010000Z 2026-11-11T010000Z 2026-11-12T010000Z 2026-11-13T010000Z 2026-11-14T010000Z 2026-11-15T010000Z "
+check "backups stopped 15 days ago: still the newest of their last 7 days, 4 weeks and 6 months" is "$kept" "$expected"
 
 echo
 echo "$passes passed, $failures failed."
