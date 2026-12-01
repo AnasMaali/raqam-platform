@@ -12,6 +12,9 @@ export default defineConfig({
     reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : [['list']],
     use: {
         locale: 'ar',
+        // An editor's browser is in Palestine: a date picker opens on its browser's month, and on the last day of a month
+        // after 22:00 UTC a browser on UTC (CI) would show the month before Palestine's (tests/month-end.spec.ts).
+        timezoneId: 'Asia/Hebron',
         trace: 'retain-on-failure',
         screenshot: 'only-on-failure',
     },
