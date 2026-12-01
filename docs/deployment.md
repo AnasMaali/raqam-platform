@@ -52,6 +52,9 @@ Inside an environment:
   deploys. Health check: `/api/livez`, which asks nothing of the API.
 - **`postgres`, `redis`, `meilisearch`**: on the data network only, which has no way out.
 - **`migrate`**: not a running service; a deploy runs it once, as the schema's owner.
+- **`backup`**: not a running service either; the nightly backup and the monthly drill run it (`deploy/backup.sh`,
+  `deploy/drill.sh`; deployment-requirements.md, "Backups and restoring"). It is on the data network and on its own
+  `egress` network to R2, and reads the media folders only.
 
 The edge server and the environment's web server have fixed addresses on the front network (`.2` and `.3`). PHP
 believes forwarding headers from exactly these two (`TRUSTED_LOCAL_PROXIES`, set by the compose file) and from
@@ -74,7 +77,7 @@ its limit at once. Three things keep that from taking the live site down:
 - **Swap** (deployment-requirements.md, "Swap"), so a short peak slows the server down instead of stopping anything.
   The builder has no swap of its own: at its limit, the build fails and nothing else is touched.
 
-The sums of the limits, in MB (the edge server 128 more):
+The sums of the limits, in MB (the edge server 128 more, and an environment's backup 256 while it runs, at night):
 
 | Situation | Production | Staging | Builder | Sum |
 |---|---|---|---|---|
@@ -199,6 +202,7 @@ server: it gives a Docker network one of Cloudflare's ranges.
     postgres.env             PostgreSQL's superuser and, for the first start, the two roles' passwords
     redis.env                Redis's password
     meilisearch.env          Meilisearch's master key
+    backup.env               the backups' bucket, tokens and public key (deploy/env-files/backup.env.example)
     release.env              the images in service (written by the scripts; nothing secret)
   staging/                   the same files, with other values
   edge/                      the edge server's settings and certificates (above, "The edge server")
@@ -219,6 +223,7 @@ the environment's files, and the build fails if one is found.
 | `raqam-backend:<commit>` | `deploy/backend.Dockerfile`, target `app` | PHP 8.4-FPM with production settings, the extensions (GD with AVIF, PostgreSQL, Redis, intl, zip, …), ffmpeg/ffprobe, the code, the Composer packages without the development ones, the panel's theme, the compiled views. Runs as `www-data`. |
 | `raqam-web:<commit>` | the same file, target `web` | Caddy and the back end's `public/` of the same commit. Runs as `nobody`. |
 | `raqam-site:<commit>` | `deploy/site.Dockerfile` | Node 24 and the site's standalone server. Runs as `node`. |
+| `raqam-backup:<commit>` | `deploy/backup.Dockerfile`, built with the back end's | PostgreSQL 16's client programs, age, rclone, the backup and drill scripts and the back end's restore checks of the same commit. Runs as `www-data` (the media's owner). |
 
 The tag is the commit (12 characters), so a release can always be found again. `deploy/build.sh` refuses a checkout
 with changes.
@@ -307,6 +312,9 @@ reachable from outside: "The edge server", above.
 5. Make the first admin: `deploy/compose.sh <environment> exec -it app php artisan admin:create`.
 6. Build the site and put it in service: `deploy/build.sh <environment> site`, then
    `deploy/site-switch.sh <environment> <tag>`.
+7. Backups (deployment-requirements.md, "Backups and restoring"): make the environment's bucket, tokens and age key
+   pair, and `backup.env` from `deploy/env-files/backup.env.example` (mode 600). Run `deploy/backup.sh <environment>`
+   once, then `deploy/drill.sh <environment>` once with the private key, and only then add the cron line.
 
 ## Every deploy
 

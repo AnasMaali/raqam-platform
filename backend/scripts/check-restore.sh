@@ -11,7 +11,10 @@
 # When the source is gone (a real restore), the facts written beside the dump at backup time stand for it:
 #   scripts/check-restore.sh --facts <database> > <dump>.facts      at backup time, right after pg_dump
 #   scripts/check-restore.sh --against <dump>.facts <restored>     after the restore
-# (dump and facts at the same moment: nothing may write between them, or the counts differ by those rows).
+# Dump and facts must see the same moment. On a database that is being written to (the scheduler writes every minute),
+# both read one exported snapshot (deploy/backup/raqam-backup): PGSNAPSHOT=<id> makes every query here read it, and
+# --facts <database> <dump> takes the sequences from the dump (or its setval lines), since a sequence moves on
+# outside any snapshot.
 #
 # Exit 0 when the two are the same; otherwise every difference is listed and the exit is 1.
 set -euo pipefail
@@ -19,8 +22,19 @@ set -euo pipefail
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
+# One query, inside PGSNAPSHOT when it is set.
+q() {
+  local db="$1" sql="$2"
+  if [ -n "${PGSNAPSHOT:-}" ]; then
+    psql -X -At -q -v ON_ERROR_STOP=1 -d "$db" -c "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" \
+      -c "SET TRANSACTION SNAPSHOT '${PGSNAPSHOT}'" -c "$sql" -c "COMMIT"
+  else
+    psql -X -At -v ON_ERROR_STOP=1 -d "$db" -c "$sql"
+  fi
+}
+
 schema() {
-  pg_dump --schema-only --no-owner --no-privileges --no-comments -d "$1" 2>/dev/null \
+  pg_dump --schema-only --no-owner --no-privileges --no-comments ${PGSNAPSHOT:+--snapshot="$PGSNAPSHOT"} -d "$1" 2>/dev/null \
     | grep -vE '^(--|SET |SELECT pg_catalog\.set_config)' | grep -v '^\\restrict\|^\\unrestrict' | sed '/^$/d' \
     | perl -pe "s/\('([^']*)'::character varying\)::text/'\$1'/g; s/'([^']*)'::character varying/'\$1'/g; s/\(\(ARRAY\[([^\]]*)\]\)::text\[\]\)/(ARRAY[\$1])/g"
 }
@@ -30,24 +44,45 @@ schema() {
 # One line per table and materialized view: name, rows, md5 of the rows in a fixed order. Then every sequence's last
 # value, and whether each materialized view is filled.
 rows() {
-  local db="$1"
-  psql -X -At -d "$db" -c "SELECT format('%I.%I', schemaname, tablename) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema')
+  local db="$1" dump="${2:-}"
+  q "$db" "SELECT format('%I.%I', schemaname, tablename) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema')
       UNION ALL SELECT format('%I.%I', schemaname, matviewname) FROM pg_matviews ORDER BY 1" | while read -r table; do
-    psql -X -At -d "$db" -c "SELECT '${table}', count(*), coalesce(md5(string_agg(md5(t::text), '' ORDER BY md5(t::text))), '-') FROM ${table} t"
+    q "$db" "SELECT '${table}', count(*), coalesce(md5(string_agg(md5(t::text), '' ORDER BY md5(t::text))), '-') FROM ${table} t"
   done
-  psql -X -At -d "$db" -c "SELECT 'sequence ' || format('%I.%I', schemaname, sequencename), coalesce(last_value::text, 'unused') FROM pg_sequences ORDER BY 1"
-  psql -X -At -d "$db" -c "SELECT 'matview ' || format('%I.%I', schemaname, matviewname), ispopulated FROM pg_matviews ORDER BY 1"
+  if [ -n "$dump" ]; then
+    sequences_of_dump "$db" "$dump"
+  else
+    q "$db" "SELECT 'sequence ' || format('%I.%I', schemaname, sequencename), coalesce(last_value::text, 'unused') FROM pg_sequences ORDER BY 1"
+  fi
+  q "$db" "SELECT 'matview ' || format('%I.%I', schemaname, matviewname), ispopulated FROM pg_matviews ORDER BY 1"
+}
+
+# The sequences as the dump will restore them (its setval lines: is_called false is a sequence never used), in the
+# database's own order and names. The dump is a pg_dump -Fc file, or the setval lines already taken out of one.
+sequences_of_dump() {
+  local db="$1" dump="$2"
+  if [ "$(head -c 5 "$dump")" = PGDMP ]; then
+    pg_restore -l "$dump" | grep ' SEQUENCE SET ' > "$work/sequences.list" || true
+    pg_restore -L "$work/sequences.list" -f - "$dump"
+  else
+    cat "$dump"
+  fi \
+    | sed -n "s/^SELECT pg_catalog.setval('\([^']*\)', \([0-9]*\), \(true\|false\));$/\1 \2 \3/p" > "$work/sequences.dump"
+  q "$db" "SELECT format('%I.%I', schemaname, sequencename) FROM pg_sequences ORDER BY 1" | while read -r name; do
+    set -- $(grep -F "$name " "$work/sequences.dump" | head -n 1)
+    if [ "${3:-}" = true ]; then echo "sequence $name|$2"; else echo "sequence $name|unused"; fi
+  done
 }
 
 # The facts of one database: the checksum of its schema, then the rows.
 facts() {
   echo "schema $(schema "$1" | md5sum | cut -d' ' -f1)"
-  rows "$1"
+  rows "$1" "${2:-}"
 }
 
 case "${1:-}" in
   --facts)
-    facts "${2:?the database}"
+    facts "${2:?the database}" "${3:-}"
     exit 0 ;;
   --against)
     FACTS="${2:?the facts file}"; RESTORED="${3:?the restored database}"

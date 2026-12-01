@@ -1,0 +1,50 @@
+name: Backups
+
+# The backups (deploy/backup): their image is built here as on the server, and deploy/backup/test-backup.sh runs it
+# against a throwaway PostgreSQL 16 with the platform's schema and a stand-in for R2: what leaves is encrypted, the
+# drill restores it and fails on every damage, media are sent once, the pruning keeps exactly 7 days, 4 weeks and 6
+# months.
+on:
+  push:
+    branches: [main, "feature/**", "fix/**"]
+    paths:
+      - "deploy/backup/**"
+      - "deploy/backup.Dockerfile*"
+      - "deploy/postgres/**"
+      - "backend/scripts/check-restore.sh"
+      - "backend/scripts/restore-probes.sql"
+      - "database/raqam_schema.sql"
+      - "database/tests/normalizer_cases.json"
+      - ".github/workflows/backup.yml"
+  pull_request:
+    paths:
+      - "deploy/backup/**"
+      - "deploy/backup.Dockerfile*"
+      - "deploy/postgres/**"
+      - "backend/scripts/check-restore.sh"
+      - "backend/scripts/restore-probes.sql"
+      - "database/raqam_schema.sql"
+      - "database/tests/normalizer_cases.json"
+      - ".github/workflows/backup.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backup:
+    name: Backup image, drill & pruning
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the backups' image
+        run: docker build --progress plain -f deploy/backup.Dockerfile -t raqam-backup:ci .
+
+      - name: The backups' checks
+        timeout-minutes: 12
+        run: deploy/backup/test-backup.sh ci

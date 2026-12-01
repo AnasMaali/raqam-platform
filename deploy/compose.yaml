@@ -228,6 +228,53 @@ services:
       redis:
         condition: service_healthy
 
+  # The daily backup and the monthly drill (deploy/backup.sh, deploy/drill.sh; docs/deployment-requirements.md, "Backups
+  # and restoring"): never running, started by those scripts. Signed in to PostgreSQL as the schema's owner (it reads
+  # every table); the media folders read only, as www-data, their owner; R2 reached through its own network, the only
+  # one with a way out. Its image is built with the back end's, from the same commit.
+  backup:
+    image: raqam-backup:${RAQAM_BACKEND_TAG:?run through deploy/compose.sh}
+    profiles: ["backup"]
+    env_file:
+      - path: ${RAQAM_ENV_DIR:?}/owner.env
+      - path: ${RAQAM_ENV_DIR:?}/backup.env
+    environment:
+      RAQAM_ENV: ${RAQAM_ENV:?}
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: ${RAQAM_DB:?}
+      PGUSER: ${RAQAM_DB_OWNER:?}
+    volumes:
+      - type: volume
+        source: storage
+        target: /media/local-public
+        read_only: true
+        volume:
+          subpath: app/public/media
+      - type: volume
+        source: storage
+        target: /media/local-private
+        read_only: true
+        volume:
+          subpath: app/private/media
+    networks:
+      - data
+      - egress
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: ${RAQAM_BACKUP_MEMORY:?}
+    oom_score_adj: ${RAQAM_OOM_SCORE_ADJ:?}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging: *logging
+
   # This environment's web server, in front of PHP-FPM (deploy/web/Caddyfile).
   web:
     image: raqam-web:${RAQAM_BACKEND_TAG:?}
@@ -322,6 +369,9 @@ networks:
   data:
     name: raqam-${RAQAM_ENV:?}-data
     internal: true
+  # The backup's way out to R2, and nothing else is on it.
+  egress:
+    name: raqam-${RAQAM_ENV:?}-egress
   # The web server alone: the site's builder joins it while it builds, so the build reads the API and cannot reach PHP-FPM,
   # the data services or the other environment.
   build:

@@ -1,0 +1,109 @@
+#!/bin/bash
+# A restore drill (decision 24.18: a restore is tried every month), in the backup image; deploy/drill.sh runs it with a
+# scratch database it made, and drops that database afterwards:
+#
+#   raqam-drill <scratch database> [stamp]      the backups' private key on standard input
+#
+# The newest copy of the database (or the one named) is fetched, its checksum checked, opened, restored into the
+# scratch database, and compared with the facts written with it: the same schema, the same rows of every table (count
+# and checksum), the same sequences (backend/scripts/check-restore.sh). Then the schema's rules are tried on it
+# (restore-probes.sql, rolled back), the Arabic normaliser answers every shared case, and the media are checked: every
+# file of the manifest is in the bucket, every picture and variant the restored database names has a copy, and a
+# sample of the originals, opened, has the SHA-256 the database recorded at upload. Exit 0 only when all of it holds.
+set -euo pipefail
+
+scratch=${1:?usage: raqam-drill <scratch database> [stamp]}
+stamp=${2:-}
+: "${RAQAM_ENV:?}" "${RAQAM_BACKUP_BUCKET:?}"
+scripts=${RAQAM_SCRIPTS:-/opt/raqam}
+sample=${RAQAM_DRILL_MEDIA_SAMPLE:-20}
+export PGPASSWORD="${PGPASSWORD:-${DB_PASSWORD:?the schema owner password}}"
+log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*"; }
+fail() { echo "DRILL FAILED: $*" >&2; exit 1; }
+
+if [ -z "${RCLONE_CONFIG_BACKUP_TYPE:-}" ]; then
+    export RCLONE_CONFIG_BACKUP_TYPE=s3 RCLONE_CONFIG_BACKUP_PROVIDER=Cloudflare RCLONE_CONFIG_BACKUP_NO_CHECK_BUCKET=true
+    export RCLONE_CONFIG_BACKUP_ACCESS_KEY_ID="${RAQAM_BACKUP_R2_ACCESS_KEY_ID:?}"
+    export RCLONE_CONFIG_BACKUP_SECRET_ACCESS_KEY="${RAQAM_BACKUP_R2_SECRET_ACCESS_KEY:?}"
+    export RCLONE_CONFIG_BACKUP_ENDPOINT="${RAQAM_BACKUP_R2_ENDPOINT:?}"
+fi
+export RCLONE_STATS=0 RCLONE_RETRIES=5
+base="backup:$RAQAM_BACKUP_BUCKET/$RAQAM_ENV"
+
+# The key and everything opened with it live in memory only (/dev/shm), and are gone when the drill ends.
+work=$(mktemp -d -p /dev/shm 2>/dev/null || mktemp -d)
+trap 'rm -rf "$work"' EXIT
+(umask 077 && cat > "$work/identity")
+recipient=$(age-keygen -y "$work/identity" 2>/dev/null) || fail "standard input is not an age private key"
+if [ -n "${RAQAM_BACKUP_AGE_RECIPIENT:-}" ] && [ "$recipient" != "$RAQAM_BACKUP_AGE_RECIPIENT" ]; then
+    fail "this key is not the one the backups are written to"
+fi
+started=$(date +%s)
+
+# --- The database ----------------------------------------------------------------------------------------------------
+if [ -z "$stamp" ]; then
+    stamp=$(rclone lsf --dirs-only "$base/db/" | sed 's:/$::' | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{6}Z$' | sort | tail -n 1)
+    [ -n "$stamp" ] || fail "no backup of $RAQAM_ENV in the bucket"
+fi
+log "copy db/$stamp of $RAQAM_ENV"
+rclone copy "$base/db/$stamp" "$work/set"
+(cd "$work/set" && sha256sum --quiet -c raqam.dump.age.sha256) || fail "the encrypted dump does not match its checksum"
+age -d -i "$work/identity" -o "$work/raqam.dump" "$work/set/raqam.dump.age" || fail "the dump does not open with this key"
+age -d -i "$work/identity" -o "$work/raqam.facts" "$work/set/raqam.facts.age" || fail "the facts do not open with this key"
+rm -f "$work/set/raqam.dump.age"
+size=$(stat -c %s "$work/raqam.dump")
+
+log "restore into $scratch ($((size / 1024)) KiB)"
+restore_started=$(date +%s)
+pg_restore -j 4 --exit-on-error --no-owner -d "$scratch" "$work/raqam.dump" || fail "pg_restore stopped"
+restore_seconds=$(( $(date +%s) - restore_started ))
+rm -f "$work/raqam.dump"
+
+log "the same as when it was written"
+"$scripts/check-restore.sh" --against "$work/raqam.facts" "$scratch" || fail "the restored database differs from its facts"
+
+log "the schema's rules"
+probes=$(psql -X -At -q -v ON_ERROR_STOP=1 -d "$scratch" -f "$scripts/restore-probes.sql") || fail "the probes did not run"
+printf '%s\n' "$probes" | grep -E '^(PASS|FAIL)' | sed 's/^/  /'
+! printf '%s\n' "$probes" | grep -q '^FAIL' || fail "a rule of the schema does not hold"
+printf '%s\n' "$probes" | tail -n 1 | grep -qE '^[0-9]+\|0$' || fail "the probes did not all pass"
+
+log "the Arabic normaliser"
+wrong=$(psql -X -At -v ON_ERROR_STOP=1 -d "$scratch" -v cases="$(cat "$scripts/normalizer_cases.json")" <<'SQL'
+SELECT count(*) FROM json_array_elements(:'cases'::json) c WHERE normalize_ar(c->>'input') IS DISTINCT FROM c->>'expected';
+SQL
+) || fail "normalize_ar did not run"
+[ "$wrong" = 0 ] || fail "normalize_ar answers $wrong of the shared cases otherwise"
+
+# --- The media -------------------------------------------------------------------------------------------------------
+log "the media"
+rclone cat "$base/media/manifest.tsv" > "$work/manifest" 2>/dev/null || : > "$work/manifest"
+rclone lsf -R --files-only "$base/media/current/" | sed 's/\.age$//' | sort > "$work/current"
+rclone lsf -R --files-only "$base/media/removed/" 2>/dev/null | sed -E 's:^[0-9]{4}-[0-9]{2}-[0-9]{2}/::; s/\.age$//' | sort -u > "$work/removed" || : > "$work/removed"
+awk -F'\t' '{ print $1 "/" $2 }' "$work/manifest" | sort > "$work/listed"
+missing=$(comm -23 "$work/listed" "$work/current" | wc -l)
+[ "$missing" = 0 ] || fail "$missing files of the manifest have no copy in the bucket: $(comm -23 "$work/listed" "$work/current" | head -n 3 | tr '\n' ' ')"
+# What the restored database names: each picture and each of its sizes must have a copy (in current/, or in removed/
+# when it left its disk after this copy of the database was made).
+psql -X -At -F/ -d "$scratch" -c "SELECT disk || '-' || visibility, path FROM media_assets
+    UNION ALL SELECT a.disk || '-' || a.visibility, v.path FROM media_variants v JOIN media_assets a ON a.id = v.media_id" \
+    | sort -u > "$work/named"
+named=$(wc -l < "$work/named")
+sort -u "$work/current" "$work/removed" > "$work/kept"
+lost=$(comm -23 "$work/named" "$work/kept" | wc -l)
+[ "$lost" = 0 ] || fail "$lost of the $named files the database names have no copy: $(comm -23 "$work/named" "$work/kept" | head -n 3 | tr '\n' ' ')"
+# A sample of the originals, opened: the SHA-256 recorded at upload.
+psql -X -At -F'	' -d "$scratch" -c "SELECT disk || '-' || visibility, path, checksum_sha256 FROM media_assets ORDER BY random() LIMIT $sample" \
+    > "$work/sample"
+opened=0
+while IFS=$'\t' read -r source path sha; do
+    [ -n "$source" ] || continue
+    grep -qxF "$source/$path" "$work/current" || continue
+    got=$(rclone cat "$base/media/current/$source/$path.age" | age -d -i "$work/identity" | sha256sum | cut -d' ' -f1) \
+        || fail "$source/$path does not open"
+    [ "$got" = "$sha" ] || fail "$source/$path opened is not the file the database recorded"
+    opened=$((opened + 1))
+done < "$work/sample"
+
+log "drill passed: db/$stamp restored in ${restore_seconds}s ($((size / 1024)) KiB), $(wc -l < "$work/listed") media files in the manifest, $named named by the database, $opened opened and checked; ${SECONDS}s in all"
+echo "started $(date -u -d "@$started" +%Y-%m-%dT%H:%M:%SZ)"
