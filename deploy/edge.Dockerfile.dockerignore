@@ -1,0 +1,4 @@
+# The edge's image needs its configuration only.
+*
+!deploy/edge/Caddyfile
+!deploy/edge/cloudflare-ranges.caddy

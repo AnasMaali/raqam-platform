@@ -3,6 +3,7 @@
 #
 #   deploy/build.sh <production|staging> backend   raqam-backend:<commit> and raqam-web:<commit>
 #   deploy/build.sh <production|staging> site      raqam-site:<commit>, against the environment's running API
+#   deploy/build.sh <production|staging> edge      raqam-edge:<commit>, the edge server in front of both (deploy/edge.sh)
 #
 # A build never starves what is live (docs/deployment.md, "Memory"):
 # - it runs in a builder container of its own with a memory limit and a small share of the processors
@@ -10,15 +11,16 @@
 #   before anything live when memory runs out (its score: 1000);
 # - staging is paused while it builds, except what a staging site build reads, and started again afterwards;
 # - the images are only built here: nothing running changes until deploy/release.sh or deploy/site-switch.sh.
-# The back end's images hold nothing of an environment, so a commit built for one is not built again for the other.
+# The back end's images and the edge's hold nothing of an environment, so a commit built for one is not built again for
+# the other.
 # Each image is then searched for every secret of the environment (deploy/scan-image.sh). The time and the builder's
 # peak memory are printed at the end.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
-env=${1:?usage: deploy/build.sh <production|staging> <backend|site>}
-what=${2:?usage: deploy/build.sh <production|staging> <backend|site>}
+env=${1:?usage: deploy/build.sh <production|staging> <backend|site|edge>}
+what=${2:?usage: deploy/build.sh <production|staging> <backend|site|edge>}
 settings="$here/environments/$env.env"
 [ -f "$settings" ] || { echo "No environment called $env." >&2; exit 2; }
 setting() { sed -n "s/^$1=//p" "$settings" | tail -n 1; }
@@ -34,6 +36,7 @@ tag=$(git -C "$root" rev-parse --short=12 HEAD)
 # The back end's images hold nothing of an environment: a commit built for one is not built again for the other.
 built=no
 [ "$what" = backend ] && docker image inspect "raqam-backend:$tag" "raqam-web:$tag" >/dev/null 2>&1 && built=yes
+[ "$what" = edge ] && docker image inspect "raqam-edge:$tag" >/dev/null 2>&1 && built=yes
 
 # Staging pauses (RAQAM_STAGING_ENV_DIR in the shell takes the place of its directory, as RAQAM_ENV_DIR does).
 staging_dir=${RAQAM_STAGING_ENV_DIR:-$(sed -n 's/^RAQAM_ENV_DIR=//p' "$here/environments/staging.env")}
@@ -48,7 +51,8 @@ resume_staging() {
 }
 stop_builder() { :; }
 trap 'stop_builder; resume_staging' EXIT
-if [ "$built" = no ] && [ -f "$staging_dir/release.env" ]; then
+# The edge's build installs no package and takes seconds: staging goes on.
+if [ "$built" = no ] && [ "$what" != edge ] && [ -f "$staging_dir/release.env" ]; then
     keep=" "
     [ "$env/$what" = staging/site ] && keep=" postgres redis meilisearch app web "
     for service in $(staging ps --services --status running 2>/dev/null); do
@@ -70,7 +74,8 @@ fi
 # only the internet. The site's builder also joins the environment's build network, where the web server is alone, so
 # the build reads the API at http://web:8080 as the running site does, and cannot reach PHP-FPM, the data services or
 # the other environment.
-builder=$([ "$what" = backend ] && echo raqam-backend-builder || echo "raqam-$env-site-builder")
+# The edge's image is built by the back end's builder: it needs the internet only.
+builder=$([ "$what" = site ] && echo "raqam-$env-site-builder" || echo raqam-backend-builder)
 buildkitd="$builder-buildkitd"
 if [ "$built" = yes ]; then
     :
@@ -130,7 +135,17 @@ case "$what" in
         unset API_SITE_TOKEN
         images=("raqam-site:$tag")
         ;;
-    *) echo "Build backend or site, not $what." >&2; exit 2 ;;
+    edge)
+        if [ "$built" = yes ]; then
+            echo "raqam-edge:$tag is already built (one image for both environments)."
+        else
+            # The build fails when the configuration does not load (caddy validate, deploy/edge.Dockerfile).
+            docker buildx build --builder "$builder" --load --progress plain \
+                -f "$here/edge.Dockerfile" -t "raqam-edge:$tag" "$root"
+        fi
+        images=("raqam-edge:$tag")
+        ;;
+    *) echo "Build backend, site or edge, not $what." >&2; exit 2 ;;
 esac
 seconds=$(( $(date +%s) - started ))
 peak=0

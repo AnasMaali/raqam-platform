@@ -1,0 +1,181 @@
+# The edge server: the one thing on the server that listens to the outside (port 443), in front of both environments
+# (deploy/edge/compose.yaml; docs/deployment.md, "The edge server"). Only Cloudflare reaches it:
+#
+# - TLS with the Cloudflare origin certificate (SSL mode "Full (strict)"), and Cloudflare must show the client
+#   certificate of the zone's Authenticated Origin Pulls: a connection without it ends in the handshake.
+# - A request from an address outside Cloudflare's ranges is refused (403), whatever certificate it showed.
+#
+# So whatever reaches an environment came through Cloudflare, which writes CF-Connecting-IP itself and adds the visitor
+# to X-Forwarded-For. This server keeps both and adds the Cloudflare edge's address to X-Forwarded-For (Caddy does that
+# for a trusted proxy). The environment's web server keeps them from this server alone (deploy/web/Caddyfile), PHP reads
+# them (App\Http\Middleware\TrustedProxies), and the site's server believes CF-Connecting-IP (frontend
+# src/lib/server/visitor.ts): nothing but Cloudflare can have written it.
+#
+# The host names and staging's password come from edge.env, the certificates from tls/ (both on the server only).
+{
+	admin off
+	persist_config off
+	# The certificate is a file. Caddy never asks a certificate authority for one, never listens on port 80, and never
+	# calls out for OCSP.
+	auto_https off
+	ocsp_stapling off
+	https_port 8443
+	servers {
+		# Cloudflare's addresses, the same list as backend/config/cloudflare.php (proxies:cloudflare-ranges --write writes
+		# both; EdgeCloudflareRangesTest keeps them equal).
+		import cloudflare-ranges.caddy
+		# Cloudflare reaches an origin over HTTP/1.1 or HTTP/2, never HTTP/3: no UDP port, no Alt-Svc.
+		protocols h1 h2
+		timeouts {
+			read_header 10s
+			idle 2m
+		}
+	}
+}
+
+# Every outside site: the origin certificate, the zone's client certificate required, and no answer naming software.
+(outside) {
+	tls /etc/raqam-edge/tls/origin.pem /etc/raqam-edge/tls/origin.key {
+		protocols tls1.2 tls1.3
+		client_auth {
+			mode require_and_verify
+			trust_pool file /etc/raqam-edge/tls/origin-pull-ca.pem
+		}
+	}
+	header {
+		-Server
+		-Via
+		-X-Powered-By
+	}
+	@outsideCloudflare not vars trusted_proxy true
+	@otherMethod not method GET HEAD POST OPTIONS
+	handle_errors {
+		header {
+			-Server
+			-Via
+		}
+	}
+}
+
+# First in every site's route: what is refused before anything else is asked. Only GET, HEAD, POST and OPTIONS reach
+# the site and the back end (docs/deployment-requirements.md, "The web server in front"). The account routes' PUT,
+# PATCH and DELETE are the site's server's, on the internal network, never through here.
+(refusals) {
+	respond @outsideCloudflare 403 {
+		close
+	}
+	header @otherMethod Allow "GET, HEAD, POST, OPTIONS"
+	respond @otherMethod 405
+}
+
+# Staging is for the team: no search engine, and a password before anything (the site's own pages and the panel's).
+(staging) {
+	header X-Robots-Tag "noindex, nofollow"
+	@robots path /robots.txt
+	respond @robots <<TXT
+		User-agent: *
+		Disallow: /
+
+		TXT 200
+}
+# Its argument: which requests need it (* for all).
+(staging-password) {
+	basic_auth {args[0]} {
+		{$RAQAM_STAGING_USER} {$RAQAM_STAGING_PASSWORD_HASH}
+	}
+}
+
+# The site runs in two colours, one at a time between deploys (deploy/site-switch.sh). Visitors go to the first that
+# is up: a colour joins once its health check has passed twice, and leaves when it fails three times or cannot be
+# reached. A request that cannot reach a colour (stopped, starting, gone) tries the other for up to 10 s: any method
+# when the connection failed, and a GET also when the answer broke off.
+(colours) {
+	lb_policy first
+	lb_try_duration 10s
+	lb_try_interval 250ms
+	fail_duration 10s
+	health_uri /api/livez
+	health_interval 2s
+	health_timeout 2s
+	health_passes 2
+	health_fails 3
+}
+
+# The back end's web server: restarted by every release (deploy/release.sh), so a request that cannot reach it waits up
+# to 10 s. The headers the site's server sends the API (its token, the visitor it names) never come from outside: the
+# site's server reaches the API on the internal network.
+(backend) {
+	lb_try_duration 10s
+	lb_try_interval 250ms
+	header_up -X-Raqam-Site-Token
+	header_up -X-Raqam-Visitor-Ip
+	header_up -X-Raqam-Visitor-Ua
+}
+
+https://{$RAQAM_PRODUCTION_SITE_HOST} {
+	import outside
+	# The site's forms take a few KB; nothing it serves takes a file.
+	request_body {
+		max_size 1MB
+	}
+	route {
+		import refusals
+		reverse_proxy production-site-a:3000 production-site-b:3000 {
+			import colours
+		}
+	}
+}
+
+https://{$RAQAM_PRODUCTION_BACKEND_HOST} {
+	import outside
+	# The same as PHP's post_max_size (deploy/php/raqam.ini).
+	request_body {
+		max_size 48MiB
+	}
+	route {
+		import refusals
+		reverse_proxy production-web:8080 {
+			import backend
+		}
+	}
+}
+
+https://{$RAQAM_STAGING_SITE_HOST} {
+	import outside
+	request_body {
+		max_size 1MB
+	}
+	# The back end's webhook (signed, with its time) is the one request staging's site takes without the password.
+	@locked not {
+		method POST
+		path /api/revalidate
+	}
+	route {
+		import refusals
+		import staging
+		import staging-password @locked
+		reverse_proxy staging-site-a:3000 staging-site-b:3000 {
+			import colours
+		}
+	}
+}
+
+https://{$RAQAM_STAGING_BACKEND_HOST} {
+	import outside
+	request_body {
+		max_size 48MiB
+	}
+	route {
+		import refusals
+		import staging
+		import staging-password *
+		reverse_proxy staging-web:8080 {
+			import backend
+		}
+	}
+}
+
+# The container's health check: this server answers, whatever the environments do.
+http://127.0.0.1:8081 {
+	respond "ok" 200
+}
