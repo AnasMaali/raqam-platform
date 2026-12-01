@@ -89,10 +89,10 @@ class MediaAssetResource extends Resource
                 TextEntry::make('original_name')->label('الاسم الأصلي'),
                 TextEntry::make('mime_type')->label('النوع'),
                 TextEntry::make('size_bytes')->label('الحجم')->formatStateUsing(fn ($state) => self::ltr(Number::fileSize((int) $state))),
-                TextEntry::make('duration_seconds')->label('المدة')->visible(fn (MediaAsset $record) => $record->duration_seconds !== null)
+                TextEntry::make('duration_seconds')->label('المدة')->visible(fn (?MediaAsset $record) => $record?->duration_seconds !== null)
                     ->formatStateUsing(fn ($state) => round((float) $state).' ثانية'),
                 TextEntry::make('dimensions')->label('الأبعاد')
-                    ->state(fn (MediaAsset $record) => $record->width ? "{$record->width} × {$record->height}" : '—'),
+                    ->state(fn (?MediaAsset $record) => $record?->width ? "{$record->width} × {$record->height}" : '—'),
                 TextEntry::make('visibility')->label('الظهور')->formatStateUsing(fn ($state) => $state === 'public' ? 'عام' : 'خاص'),
                 TextEntry::make('uploader.name')->label('رفعه')->placeholder('—'),
             ]),
@@ -106,7 +106,7 @@ class MediaAssetResource extends Resource
             ]),
             Section::make('نقطة التركيز')->visible(fn (?MediaAsset $record) => $record?->isRaster() ?? false)->schema([
                 FocalPoint::make('focal')->label('نقطة التركيز')->hiddenLabel()
-                    ->imageUrl(fn (MediaAsset $record) => app(MediaStorage::class)->url($record)),
+                    ->imageUrl(fn (?MediaAsset $record) => $record === null ? null : app(MediaStorage::class)->url($record)),
             ]),
             Section::make('أين تُستخدم؟')->visible(fn (?MediaAsset $record) => $record !== null)->schema([
                 TextEntry::make('usage')->label('أين تُستخدم')->hiddenLabel()->placeholder('غير مستخدمة في أي مكان.')

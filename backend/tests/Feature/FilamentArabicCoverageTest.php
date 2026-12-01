@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Lang;
  */
 $namespaces = ['filament' => 'filament-panels', 'forms' => 'filament-forms', 'tables' => 'filament-tables', 'schemas' => 'filament-schemas',
     'actions' => 'filament-actions', 'notifications' => 'filament-notifications', 'infolists' => 'filament-infolists',
-    'query-builder' => 'filament-query-builder', 'support' => 'filament-support'];
+    'query-builder' => 'filament-query-builder', 'support' => 'filament'];
 
 function flatKeys(array $items, string $prefix = ''): array
 {

@@ -91,12 +91,12 @@ class VideoResource extends Resource
             Section::make('الفيديو')->visible(fn (?Video $record) => $record !== null)->columns(['default' => 1, 'md' => 2])->schema([
                 TextEntry::make('source')->label('المصدر')->formatStateUsing(fn ($state) => $state === 'youtube' ? 'يوتيوب' : 'مقطع مرفوع'),
                 TextEntry::make('duration_seconds')->label('المدة')->placeholder('غير معروفة')->formatStateUsing(fn ($state) => ChapterTime::format((int) $state)),
-                TextEntry::make('link')->label('على يوتيوب')->visible(fn (Video $record) => $record->isYoutube())
-                    ->state(fn (Video $record) => new HtmlString('<a href="'.e(YouTubeUrl::watchUrl($record->youtube->youtube_id)).'" target="_blank" rel="noopener noreferrer" dir="ltr">'.e($record->youtube->youtube_id).'</a>')),
-                TextEntry::make('availability')->label('الحالة على يوتيوب')->visible(fn (Video $record) => $record->isYoutube())
-                    ->state(fn (Video $record) => self::AVAILABILITY[$record->youtube->availability] ?? $record->youtube->availability),
-                TextEntry::make('source_title')->label('عنوانه على يوتيوب')->visible(fn (Video $record) => $record->isYoutube())->columnSpanFull()
-                    ->state(fn (Video $record) => $record->youtube->source_title),
+                TextEntry::make('link')->label('على يوتيوب')->visible(fn (?Video $record) => (bool) $record?->isYoutube())
+                    ->state(fn (?Video $record) => $record?->youtube === null ? null : new HtmlString('<a href="'.e(YouTubeUrl::watchUrl($record->youtube->youtube_id)).'" target="_blank" rel="noopener noreferrer" dir="ltr">'.e($record->youtube->youtube_id).'</a>')),
+                TextEntry::make('availability')->label('الحالة على يوتيوب')->visible(fn (?Video $record) => (bool) $record?->isYoutube())
+                    ->state(fn (?Video $record) => $record?->youtube === null ? null : (self::AVAILABILITY[$record->youtube->availability] ?? $record->youtube->availability)),
+                TextEntry::make('source_title')->label('عنوانه على يوتيوب')->visible(fn (?Video $record) => (bool) $record?->isYoutube())->columnSpanFull()
+                    ->state(fn (?Video $record) => $record?->youtube?->source_title),
             ]),
             Section::make('كما يظهر في الموقع')->visible(fn (?Video $record) => $record !== null)->schema([
                 TextInput::make('display_title')->label('العنوان المعروض')->maxLength(255)
@@ -113,7 +113,7 @@ class VideoResource extends Resource
                     ])->helperText('الوقت مثل 12:30 أو 1:05:00، ولا يتجاوز مدة الفيديو. الضغط على المحور في الموقع ينقل الفيديو لوقته.'),
             ]),
             Section::make('أين يُستخدم؟')->visible(fn (?Video $record) => $record !== null)->schema([
-                TextEntry::make('usage')->label('أين يُستخدم')->hiddenLabel()->placeholder('غير مستخدم في أي مكان.')->bulleted()->state(fn (Video $record) => self::usage($record)),
+                TextEntry::make('usage')->label('أين يُستخدم')->hiddenLabel()->placeholder('غير مستخدم في أي مكان.')->bulleted()->state(fn (?Video $record) => $record === null ? [] : self::usage($record)),
             ]),
         ]);
     }
