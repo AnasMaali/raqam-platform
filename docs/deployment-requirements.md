@@ -237,6 +237,73 @@ uid 10443 is the edge's user inside its container, and nothing else's on the ser
 - **Origin Server:** the Origin CA certificate (above) and zone-level Authenticated Origin Pulls (above).
 - The redirect of the other site host to `SITE_URL`, the rate limits and the features that must stay off are in "The
   website: its address and content security policy" above; the media's headers in "The web server in front".
+- **Bots and crawlers:** below, "Cloudflare and the crawlers".
+
+### Cloudflare and the crawlers
+
+Who may crawl the site is the platform's decision: search engines always, answer engines unless the panel turns them
+off (`seo.answer_bots`), crawlers that train language models only when the panel turns them on (`seo.training_bots`;
+the client's decision). `App\Seo\RobotsPolicy` holds it, the website writes it into `robots.txt`
+(docs/seo/site-and-seo.md, "Answer engines"). Cloudflare's bot features must never decide it a second time: a crawler
+that robots.txt lets in reaches the pages, and the robots.txt a crawler reads is the site's, unchanged. These settings
+are the zone's, so staging shows what production will do.
+
+- **Bot Fight Mode: off.** It challenges whatever looks automated, and no rule can make an exception to it (a WAF Skip
+  does not apply to it).
+- **Super Bot Fight Mode** (paid plans), if it is on: **Verified bots: Allow** (Googlebot, Bingbot, and the answer
+  engines' crawlers that Cloudflare verifies). Cloudflare does not verify every crawler that robots.txt lets in, and
+  the unverified ones fall under "Definitely automated" or "Likely automated": those two must not block or challenge
+  the website's host (Allow, or a WAF Skip rule for that host). A Skip by user agent alone is not enough: any scraper
+  can copy a crawler's name.
+- **Block AI bots: off** ("Do not block"), and **AI Crawl Control** set crawler by crawler to the panel's policy, not to
+  Cloudflare's defaults: the answer engines' crawlers (`App\Seo\CrawlerAgents::ANSWER`) Allow while `seo.answer_bots` is
+  on, Block while it is off; the training crawlers (`CrawlerAgents::TRAINING`) Allow while `seo.training_bots` is on,
+  Block while it is off. Cloudflare does not read the panel: a change of either setting is a change here too, by hand.
+- **Managed robots.txt: off**, and any option that copies Cloudflare's crawler choices into robots.txt. With it,
+  Cloudflare puts its own block (its content signals and `Disallow: /` for the crawlers it blocks) before the site's
+  robots.txt, so crawlers would read rules the platform never wrote.
+- **Crawler Hints: may stay on.** It tells IndexNow about pages Cloudflare's cache finds changed; the back end tells
+  IndexNow itself when an item is published or changed (`App\Seo\IndexNow`), and the two do not conflict.
+- **WAF custom rules and rate-limiting rules** on the website's host leave verified bots out: each one that blocks,
+  challenges or counts requests reads `(<its condition>) and not cf.client.bot` (Cloudflare's verified-bot flag, on
+  every plan). The rule on the panel's path (24.9) takes no exception: no crawler signs in.
+
+**The check, on staging and again on production on launch day.** Run it on the server: its requests reach the site
+through Cloudflare like a visitor's, and the site's own copy (below) is at hand.
+
+```sh
+host=<the site's host>
+auth=            # staging: auth=<staging user> (curl asks for the password; robots.txt needs none)
+check() {  # check <name> <user agent>
+  curl -s -o /dev/null -w "$1 robots.txt %{http_code}\n" -A "$2" "https://$host/robots.txt"
+  curl -s -o /dev/null -w "$1 page %{http_code}\n" -A "$2" ${auth:+-u "$auth"} "https://$host/"
+  curl -s -A "$2" "https://$host/robots.txt" > "robots-$1.txt"
+}
+check google 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)'
+check answer '<one name from App\Seo\CrawlerAgents::ANSWER>'
+```
+
+- Every line says **200**, and `robots-google.txt` and `robots-answer.txt` are **the site's own robots.txt,
+  unchanged**. On staging that is the edge's two lines (`User-agent: *`, `Disallow: /`; `deploy/edge/Caddyfile`,
+  `(staging)`), with nothing before them. On production, compare them with the copy the serving site colour gives on
+  the server itself (`site-b` instead when that colour serves: `deploy/compose.sh production ps`):
+
+  ```sh
+  deploy/compose.sh production exec site-a node -e \
+    "fetch('http://127.0.0.1:3000/robots.txt').then(r => r.text()).then(t => process.stdout.write(t))" > robots-site.txt
+  diff robots-site.txt robots-google.txt && diff robots-site.txt robots-answer.txt
+  ```
+
+  Cloudflare keeps robots.txt for up to an hour (`max-age=3600`): after a change of the panel's crawler settings, purge
+  `/robots.txt` in Cloudflare before comparing.
+- A Googlebot user agent from an ordinary machine is not a verified bot: it shows what the rules that read the user
+  agent do (AI Crawl Control, custom rules), not what the real Googlebot meets. The real crawlers are checked with the
+  services' own tools (production only: staging has a password and noindex): Google Search Console, URL Inspection →
+  Test live URL, on the home page and an article (fetched, and allowed by robots.txt); Bing Webmaster Tools, URL
+  Inspection → Live URL, the same.
+- In Cloudflare: **AI Crawl Control → Robots.txt** shows status 200 for each host; **AI Crawl Control → Crawlers** shows
+  the actions above; **Security → Events** (or Analytics), filtered on verified bots and on the answer engines' user
+  agents, shows no block and no challenge on the website's host.
 
 ### The firewall
 
