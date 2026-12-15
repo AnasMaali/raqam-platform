@@ -92,6 +92,9 @@ test('the safe-address rule', function (string $url, bool $ok) {
     ['/', true], ['/a/b?c=1#d', true], ['/مسار/عربي', true], ['https://example.com', true], ['http://example.com/a', true],
     ['//host', false], ['/\\host', false], ['javascript:alert(1)', false], ['JAVASCRIPT:alert(1)', false], ['data:x', false],
     ['https://', false], ['', false], ['/a b', false], ["/a\nb", false], [str_repeat('/a', 300), false],
+    // A backslash or a control character anywhere (the database refuses them too: redirects_to_path_check).
+    ['/x\\y', false], ['https://a.example\\@evil.example', false], ["/\t/evil", false], ["/a\x01b", false], ["/a\x7fb", false],
+    ["/a\u{85}b", false], ["/a\x00b", false], ['/مسار/عربي?x=١', true],
 ]);
 
 test('the screen is for signed-in staff only', function () {

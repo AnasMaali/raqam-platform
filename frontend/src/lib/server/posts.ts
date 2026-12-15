@@ -4,6 +4,7 @@ import { cacheLife, cacheTag } from "next/cache";
 
 import type { PostDetail } from "@/lib/types";
 
+import { sitePath } from "../redirect-target";
 import { apiGet, apiTimeout } from "./api";
 import { tags } from "./cache-tags";
 import { serverEnv } from "./env";
@@ -28,10 +29,17 @@ export async function getPost(id: number, slug: string): Promise<PostAnswer> {
   if (siteToken) headers.set("X-Raqam-Site-Token", siteToken);
   const response = await fetch(`${apiBaseUrl}/posts/${id}/${encodeURIComponent(slug)}`, { headers, redirect: "manual", signal: apiTimeout() });
 
-  if (response.status === 200) return { status: "ok", post: ((await response.json()) as { data: PostDetail }).data };
+  // A post whose address, or a move whose target, is no path of this site is never shown, linked or followed
+  // (lib/redirect-target.ts): the visitor gets the not-found page.
+  if (response.status === 200) {
+    const post = ((await response.json()) as { data: PostDetail }).data;
+
+    return sitePath(post.path) ? { status: "ok", post } : { status: "gone" };
+  }
   if (response.status === 301) {
-    const path = ((await response.json().catch(() => null)) as { path?: unknown } | null)?.path;
-    if (typeof path === "string" && path.startsWith("/")) return { status: "moved", path };
+    const path = sitePath(((await response.json().catch(() => null)) as { path?: unknown } | null)?.path);
+
+    return path ? { status: "moved", path } : { status: "gone" };
   }
   if (response.status === 404 || response.status === 410) return { status: "gone" };
 

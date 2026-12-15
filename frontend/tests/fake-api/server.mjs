@@ -67,7 +67,17 @@ const anySlugPost = 900200;
 // A post an editor renames: its slug is the one a test sets (PUT /__fixtures/renamed {"slug": …}), "عنوان-أول" before.
 const renamedPost = 900302;
 const headerPath = (path) => path.split("/").map(encodeURIComponent).join("/");
+// Hostile addresses a broken or compromised platform could name (tests/e2e/redirect-targets.spec.ts): 900601-900603
+// a move to another host, 900604 a post whose own address is another host, both in X-Raqam-Path too; 900605 and
+// 900606 the same without the header (the page's own check; 900606's check by the proxy fails). Sent as they are, never encoded.
+const hostilePosts = { 900601: "/\\evil.example", 900602: "/\t/evil.example", 900603: "//evil.example", 900604: "//evil.example", 900605: "//evil.example", 900606: "//evil.example" };
 function post(id, slug) {
+  if (id === 900604 || id === 900605) {
+    const base = JSON.parse(readFileSync(new URL("./fixtures/posts/900001.json", import.meta.url), "utf8"));
+    return { status: 200, body: { data: { ...base.data, id, path: hostilePosts[id] } }, ...(id === 900604 ? { path: hostilePosts[id] } : {}) };
+  }
+  if (id === 900606) return { status: 301, body: { path: hostilePosts[id] } };
+  if (hostilePosts[id]) return { status: 301, body: { path: hostilePosts[id] }, path: hostilePosts[id] };
   if (id === removedPost) return { status: 410, body: { error: { code: "gone", message: "حُذفت هذه المادة." } } };
   if (id === failingPost) return { status: 503, body: { error: { code: "unavailable", message: "الخدمة غير متاحة." } } };
   if (id === anySlugPost && slug) {
@@ -249,6 +259,15 @@ function chatAnswer(body) {
   });
 }
 
+const hostileMoves = {
+  "/hostile-backslash": "/\\evil.example",
+  "/hostile-tab": "/\t/evil.example",
+  "/hostile-newline": "/\n/evil.example",
+  "/hostile-carriage-return": "/\r/evil.example",
+  "/hostile-double-slash": "//evil.example",
+  "/hostile-nul": "/\u0000/evil.example",
+  "/hostile-nel": "/\u0085/evil.example",
+};
 function pagesRoute(pathname, params) {
   if (p1Routes[pathname]) return { status: 200, body: p1Routes[pathname] };
   if (pathname === "/api/v1/services") return { status: 200, body: pagesData.services };
@@ -264,6 +283,9 @@ function pagesRoute(pathname, params) {
     return data ? { status: 200, body: { data } } : notFoundAnswer;
   }
   if (pathname === "/api/v1/redirects/lookup") {
+    // Moves made in the panel to hostile targets (tests/e2e/redirect-targets.spec.ts), in the body only.
+    const hostile = hostileMoves[params.get("path") ?? ""];
+    if (hostile) return { status: 301, body: { to: hostile } };
     const known = pagesData.redirects[params.get("path") ?? ""];
     if (!known) return notFoundAnswer;
     if (known.status === 410) return { status: 410, body: { error: { code: "gone", message: "هذا العنوان حُذف." } } };
@@ -483,6 +505,8 @@ createServer(async (request, response) => {
       const key = decodeURIComponent(url.pathname);
       asked.set(key, (asked.get(key) ?? 0) + 1);
     }
+    // 900606's check fails (the site's proxy then lets the page ask): only the page sees its hostile move.
+    if (request.method === "HEAD" && Number(single[1]) === 900606) return json(503, { error: { code: "unavailable", message: "الخدمة غير متاحة." } });
     const answer = post(Number(single[1]), single[2] === undefined ? undefined : decodeURIComponent(single[2]));
     response.writeHead(answer.status, {
       "Content-Type": "application/json",
