@@ -3,6 +3,7 @@
 namespace App\Ads;
 
 use App\Support\OfflinePdf;
+use Mpdf\Mpdf;
 use OpenSpout\Common\Entity\Cell;
 use OpenSpout\Common\Entity\Cell\StringCell;
 use OpenSpout\Common\Entity\Row;
@@ -62,12 +63,13 @@ final class AdReportExport
     public function pdf(array $report): string
     {
         // Nothing is read while the page is drawn: the HTML carries no addresses, and OfflinePdf answers every fetch empty.
-        $pdf = OfflinePdf::make(['mode' => 'utf-8', 'format' => 'A4', 'directionality' => 'rtl', 'autoScriptToLang' => true, 'autoLangToFont' => true,
-            'margin_top' => 14, 'margin_bottom' => 14]);
-        $pdf->SetTitle('تقرير حملة إعلانية');
-        $pdf->showImageErrors = false;
-        $pdf->WriteHTML(view('reports.ad-campaign', ['r' => $report])->render());
+        $html = view('reports.ad-campaign', ['r' => $report])->render();
 
-        return $pdf->Output('', 'S');
+        return OfflinePdf::draw(['mode' => 'utf-8', 'format' => 'A4', 'directionality' => 'rtl', 'autoScriptToLang' => true, 'autoLangToFont' => true,
+            'margin_top' => 14, 'margin_bottom' => 14], function (Mpdf $pdf) use ($html) {
+                $pdf->SetTitle('تقرير حملة إعلانية');
+                $pdf->showImageErrors = false;
+                $pdf->WriteHTML($html);
+            });
     }
 }
