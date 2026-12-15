@@ -234,6 +234,8 @@ test('a broken or empty list is refused whole, by the check and by the rewrite',
 });
 
 test('--write rewrites config/cloudflare.php with the published lists, in a form the application reads back', function () {
+    // The command writes today's date: the same day as the check, even at midnight.
+    $this->freezeTime();
     $path = config_path('cloudflare.php');
     $saved = file_get_contents($path);
     // --write also writes the edge server's copy (EdgeCloudflareRangesTest): it is put back as well.

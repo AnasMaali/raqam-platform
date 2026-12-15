@@ -38,10 +38,12 @@ function hebron(DateTimeInterface $t): string
 
 test('a campaign is created from the screen and lands with its slots and pictures', function () {
     $advertiser = adAdvertiser();
+    // Read once: the clock can pass a minute between typing the time and checking it.
+    $startsAt = now()->addHour();
     Livewire::test(CreateAdCampaign::class)
         ->fillForm([
             'name' => 'حملة الشاشة', 'advertiser_id' => $advertiser->id, 'target_url' => 'https://bank.example.ps/', 'status' => 'active', 'priority' => 60,
-            'starts_at' => hebron(now()->addHour()), 'ends_at' => hebron(now()->addDays(10)),
+            'starts_at' => hebron($startsAt), 'ends_at' => hebron(now()->addDays(10)),
             'placements' => ['header_leaderboard'], 'desktop_media_id' => $d = adImage(970, 90), 'mobile_media_id' => $m = adImage(320, 100),
         ])
         ->call('create')->assertHasNoFormErrors();
@@ -50,7 +52,7 @@ test('a campaign is created from the screen and lands with its slots and picture
     expect($c->placementCodes())->toBe(['header_leaderboard'])->and($c->creativeIds())->toBe(['desktop' => $d, 'mobile' => $m])
         ->and($c->created_by)->toBe($this->admin->id)
         // Typed in Palestine time, stored in UTC.
-        ->and($c->starts_at->setTimezone('Asia/Hebron')->format('Y-m-d H:i'))->toBe(now('Asia/Hebron')->addHour()->format('Y-m-d H:i'));
+        ->and(substr(hebron($c->starts_at), 0, 16))->toBe(substr(hebron($startsAt), 0, 16));
 });
 
 test('a refused campaign shows the reason under its field and saves nothing', function () {
