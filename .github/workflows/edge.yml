@@ -56,7 +56,7 @@ jobs:
       - name: The environment's web server's configuration loads
         run: |
           docker run --rm -v "$PWD/deploy/web/Caddyfile:/etc/caddy/Caddyfile:ro" \
-            -e EDGE_ADDRESS=172.30.10.2 -e PHP_UPSTREAM=app:9000 caddy:2.10-alpine \
+            -e EDGE_ADDRESS=172.30.10.2 -e PHP_UPSTREAM=app:9000 caddy:2.11-alpine \
             caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 
       - name: The edge's checks (fake Cloudflare, stand-in environments)

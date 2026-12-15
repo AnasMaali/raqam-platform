@@ -5,7 +5,7 @@
 # Nothing of an environment and nothing secret is in it: the host names and staging's password hash come from edge.env,
 # the certificates from the server's tls/ folder (deploy/edge/compose.yaml).
 
-ARG CADDY_IMAGE=caddy:2.10-alpine
+ARG CADDY_IMAGE=caddy:2.11-alpine
 
 # Throwaway files in the places of the real ones, only so that `caddy validate` loads the configuration the way it
 # runs (certificate, key, client CA, password hash). None of them is in the image.
@@ -18,6 +18,9 @@ RUN apk add --no-cache openssl \
     && caddy hash-password --plaintext "$(openssl rand -hex 16)" > staging-hash
 
 FROM ${CADDY_IMAGE} AS edge
+# Alpine's security fixes, also those published after the base image (OS_UPDATES: deploy/build.sh, as above).
+ARG OS_UPDATES
+RUN apk upgrade --no-cache
 COPY deploy/edge/Caddyfile deploy/edge/cloudflare-ranges.caddy /etc/caddy/
 # A configuration that does not load fails the build: every directive, the certificate files and the hash are read as
 # they are on the server.

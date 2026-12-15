@@ -34,6 +34,13 @@ RUN --mount=type=secret,id=api_site_token,env=API_SITE_TOKEN,required=true \
     && if grep -rqF -- "$API_SITE_TOKEN" .next/standalone; then echo "The site token is in the build's files." >&2; exit 1; fi
 
 FROM ${NODE_IMAGE} AS site
+# The distribution's security fixes, also those published after the base image: OS_UPDATES is the build's day
+# (deploy/build.sh), so the first build of a day installs them again instead of reusing an older layer. npm and corepack
+# go: the server is `node server.js`, and npm's own packages would be code in the image that nothing runs.
+ARG OS_UPDATES
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/* \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+        /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
 # Read only for the server (owned by root); it writes only to .next/cache, which is its own.

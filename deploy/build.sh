@@ -104,6 +104,10 @@ if [ "$built" = no ]; then
         || { echo "The builder's OOM score is not 1000." >&2; exit 1; }
 fi
 
+# The day of the build: each image's distribution packages are upgraded on the first build of a day, instead of the
+# layer that installed them being reused for as long as the base image does not change (security fixes come out
+# between base images).
+os_updates=$(date -u +%Y-%m-%d)
 started=$(date +%s)
 case "$what" in
     backend)
@@ -113,10 +117,12 @@ case "$what" in
             for target in app web; do
                 image=$([ "$target" = app ] && echo raqam-backend || echo raqam-web)
                 docker buildx build --builder "$builder" --load --progress plain \
+                    --build-arg OS_UPDATES="$os_updates" \
                     -f "$here/backend.Dockerfile" --target "$target" -t "$image:$tag" "$root"
             done
             # The backups' image goes with the back end's: its restore checks are the back end's scripts of this commit.
             docker buildx build --builder "$builder" --load --progress plain \
+                --build-arg OS_UPDATES="$os_updates" \
                 -f "$here/backup.Dockerfile" -t "raqam-backup:$tag" "$root"
         fi
         images=("raqam-backend:$tag" "raqam-web:$tag" "raqam-backup:$tag")
@@ -128,6 +134,7 @@ case "$what" in
         [ -n "$API_SITE_TOKEN" ] || { echo "API_SITE_TOKEN is empty in $site_env." >&2; exit 2; }
         export API_SITE_TOKEN
         docker buildx build --builder "$builder" --load --progress plain \
+            --build-arg OS_UPDATES="$os_updates" \
             --network host --allow network.host \
             --secret id=api_site_token,env=API_SITE_TOKEN \
             --build-arg SITE_URL="$(value SITE_URL)" \
@@ -144,6 +151,7 @@ case "$what" in
         else
             # The build fails when the configuration does not load (caddy validate, deploy/edge.Dockerfile).
             docker buildx build --builder "$builder" --load --progress plain \
+                --build-arg OS_UPDATES="$os_updates" \
                 -f "$here/edge.Dockerfile" -t "raqam-edge:$tag" "$root"
         fi
         images=("raqam-edge:$tag")

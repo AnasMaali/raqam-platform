@@ -22,7 +22,7 @@ docker image inspect "$image" >/dev/null 2>&1 || { echo "No image $image." >&2; 
 P=raqam-backuptest
 NET=$P
 DB=raqam_test OWNER=raqam_test_owner APP=raqam_test_app ENVNAME=testenv BUCKET=raqam-backups
-RCLONE=rclone/rclone:1.71.2
+RCLONE=rclone/rclone:1.75.1
 work=$(mktemp -d)
 chmod 755 "$work"
 failures=0 passes=0 detail=

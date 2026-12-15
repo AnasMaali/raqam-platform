@@ -31,7 +31,7 @@ if [ -d /srv/raqam ]; then
 fi
 docker image inspect "raqam-edge:$tag" >/dev/null 2>&1 || { echo "No image raqam-edge:$tag." >&2; exit 2; }
 
-CADDY=caddy:2.10-alpine
+CADDY=caddy:2.11-alpine
 CURL=curlimages/curl:8.17.0
 PRODUCTION_SITE=raqam.test
 PRODUCTION_BACKEND=api.raqam.test
