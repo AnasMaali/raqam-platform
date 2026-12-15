@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Subscribers;
 
 use App\Filament\Actions\Destructive;
 use App\Filament\Concerns\HasNumericRecordKey;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Resources\Subscribers\Pages\ListSubscribers;
 use App\Models\Subscriber;
 use App\Newsletter\Subscribers;
@@ -23,6 +24,7 @@ use Illuminate\Database\Eloquent\Model;
 class SubscriberResource extends Resource
 {
     use HasNumericRecordKey;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = Subscriber::class;
 

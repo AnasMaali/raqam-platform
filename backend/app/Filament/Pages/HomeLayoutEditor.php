@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages;
 
+use App\Filament\Concerns\PageNeedsPermission;
 use App\Navigation\HomeLayout;
 use App\Support\RequestMemo;
 use BackedEnum;
@@ -31,6 +32,8 @@ use Illuminate\Validation\ValidationException;
  */
 class HomeLayoutEditor extends Page
 {
+    use PageNeedsPermission;
+
     protected static ?string $slug = 'home-layout';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedSquares2x2;

@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\NewsletterIssues;
 
 use App\Filament\Concerns\HasNumericRecordKey;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Resources\NewsletterIssues\Pages\EditNewsletterIssue;
 use App\Filament\Resources\NewsletterIssues\Pages\ListNewsletterIssues;
 use App\Models\NewsletterIssue;
@@ -34,6 +35,7 @@ use Illuminate\Support\Facades\DB;
 class NewsletterIssueResource extends Resource
 {
     use HasNumericRecordKey;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = NewsletterIssue::class;
 

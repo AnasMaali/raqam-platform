@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages;
 
+use App\Filament\Concerns\PageNeedsPermission;
 use App\Filament\Forms\MediaSelect;
 use App\Settings\SettingsCatalog;
 use App\Settings\SettingsStore;
@@ -30,6 +31,8 @@ use Illuminate\Validation\ValidationException;
  */
 class GeneralSettings extends Page
 {
+    use PageNeedsPermission;
+
     protected static ?string $slug = 'settings';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedCog6Tooth;

@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Services;
 
 use App\Filament\Concerns\HasNumericRecordKey;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Forms\MediaSelect;
 use App\Filament\Forms\SeoSection;
 use App\Filament\Resources\Services\Pages\CreateService;
@@ -46,6 +47,7 @@ use Illuminate\Support\Facades\DB;
 class ServiceResource extends Resource
 {
     use HasNumericRecordKey;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = Service::class;
 

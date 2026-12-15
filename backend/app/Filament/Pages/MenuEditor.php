@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages;
 
+use App\Filament\Concerns\PageNeedsPermission;
 use App\Navigation\MenuStore;
 use App\Support\RequestMemo;
 use BackedEnum;
@@ -33,6 +34,8 @@ use Illuminate\Validation\ValidationException;
  */
 class MenuEditor extends Page
 {
+    use PageNeedsPermission;
+
     protected static ?string $slug = 'menus';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedBars3;

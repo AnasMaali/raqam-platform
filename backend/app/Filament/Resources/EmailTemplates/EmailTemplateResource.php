@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\EmailTemplates;
 
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Resources\EmailTemplates\Pages\EditEmailTemplate;
 use App\Filament\Resources\EmailTemplates\Pages\ListEmailTemplates;
 use App\Mail\EmailCatalog;
@@ -32,6 +33,8 @@ use Illuminate\Database\Eloquent\Model;
  */
 class EmailTemplateResource extends Resource
 {
+    use ResourceNeedsPermission;
+
     protected static ?string $model = EmailTemplate::class;
 
     protected static ?string $slug = 'email-templates';

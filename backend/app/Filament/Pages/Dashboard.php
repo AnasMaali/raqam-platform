@@ -4,6 +4,7 @@ namespace App\Filament\Pages;
 
 use App\Ads\AdAlerts;
 use App\Analytics\StatsReport;
+use App\Filament\Concerns\PageNeedsPermission;
 use App\Filament\Resources\AdminNotifications\AdminNotificationResource;
 use App\Filament\Resources\ContactMessages\ContactMessageResource;
 use App\Filament\Resources\Posts\PostResource;
@@ -32,6 +33,8 @@ use Illuminate\Support\Facades\Gate;
  */
 class Dashboard extends BaseDashboard
 {
+    use PageNeedsPermission;
+
     protected static ?string $title = 'الرئيسية';
 
     protected static ?string $navigationLabel = 'الرئيسية';

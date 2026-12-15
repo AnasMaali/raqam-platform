@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\FeatureFlags;
 
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Resources\FeatureFlags\Pages\ListFeatureFlags;
 use App\Models\FeatureFlag;
 use App\Settings\FeatureFlagRefused;
@@ -20,6 +21,8 @@ use Illuminate\Database\Eloquent\Model;
 /** Feature switches (21.14): booking, payments, accounts, chatbot, ads. A list with a switch on each row. */
 class FeatureFlagResource extends Resource
 {
+    use ResourceNeedsPermission;
+
     protected static ?string $model = FeatureFlag::class;
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedAdjustmentsHorizontal;

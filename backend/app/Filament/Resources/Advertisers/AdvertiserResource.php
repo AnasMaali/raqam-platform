@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Advertisers;
 
 use App\Filament\Concerns\HasNumericRecordKey;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Forms\AdvertiserSelect;
 use App\Filament\Resources\Advertisers\Pages\ManageAdvertisers;
 use App\Models\Advertiser;
@@ -21,6 +22,7 @@ use Illuminate\Database\Eloquent\Builder;
 class AdvertiserResource extends Resource
 {
     use HasNumericRecordKey;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = Advertiser::class;
 

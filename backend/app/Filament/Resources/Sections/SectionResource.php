@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Sections;
 
 use App\Filament\Concerns\HasNumericRecordKey;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Forms\MediaSelect;
 use App\Filament\Forms\SeoSection;
 use App\Filament\Resources\Sections\Pages\EditSection;
@@ -28,6 +29,7 @@ use Illuminate\Database\Eloquent\Model;
 class SectionResource extends Resource
 {
     use HasNumericRecordKey;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = Section::class;
 

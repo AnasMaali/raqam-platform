@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Characters;
 
 use App\Awareness\ContrastCheck;
 use App\Filament\Concerns\HasNumericRecordKey;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Forms\MediaSelect;
 use App\Filament\Forms\RiveSelect;
 use App\Filament\Forms\SeoSection;
@@ -36,6 +37,7 @@ use Illuminate\Support\Facades\DB;
 class CharacterResource extends Resource
 {
     use HasNumericRecordKey;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = Character::class;
 

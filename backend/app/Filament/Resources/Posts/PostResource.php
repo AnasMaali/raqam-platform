@@ -7,6 +7,7 @@ use App\Content\PostSaver;
 use App\Filament\Actions\Destructive;
 use App\Filament\Concerns\HasNumericRecordKey;
 use App\Filament\Concerns\NormalizedGlobalSearch;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Resources\Posts\Pages\CreatePost;
 use App\Filament\Resources\Posts\Pages\EditPost;
 use App\Filament\Resources\Posts\Pages\ListPosts;
@@ -40,6 +41,7 @@ use Illuminate\Database\Eloquent\SoftDeletingScope;
 class PostResource extends Resource
 {
     use HasNumericRecordKey, NormalizedGlobalSearch;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = Post::class;
 

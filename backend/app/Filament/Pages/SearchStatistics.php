@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages;
 
+use App\Filament\Concerns\PageNeedsPermission;
 use App\Search\SearchStatsReport;
 use BackedEnum;
 use Filament\Forms\Components\DatePicker;
@@ -23,6 +24,8 @@ use Illuminate\Contracts\Support\Htmlable;
  */
 class SearchStatistics extends Page
 {
+    use PageNeedsPermission;
+
     protected static ?string $slug = 'search-statistics';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedChartBar;

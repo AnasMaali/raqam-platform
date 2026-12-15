@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\AdminNotifications;
 
 use App\Filament\Concerns\HasNumericRecordKey;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Resources\AdminNotifications\Pages\ListAdminNotifications;
 use App\Livewire\AdminBell;
 use App\Models\AdminNotification;
@@ -28,6 +29,7 @@ use Illuminate\Support\Str;
 class AdminNotificationResource extends Resource
 {
     use HasNumericRecordKey;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = AdminNotification::class;
 

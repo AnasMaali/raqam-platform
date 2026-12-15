@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\EmailLogs;
 
 use App\Filament\Concerns\HasNumericRecordKey;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Resources\EmailLogs\Pages\ListEmailLogs;
 use App\Mail\EmailCatalog;
 use App\Models\EmailLog;
@@ -19,6 +20,7 @@ use Illuminate\Database\Eloquent\Model;
 class EmailLogResource extends Resource
 {
     use HasNumericRecordKey;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = EmailLog::class;
 

@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Cities;
 
 use App\Filament\Actions\Destructive;
 use App\Filament\Concerns\HasNumericRecordKey;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Resources\Cities\Pages\ManageCities;
 use App\Integrations\DataProviders;
 use App\Integrations\ProviderAlerts;
@@ -39,6 +40,7 @@ use Illuminate\Support\Facades\DB;
 class CityResource extends Resource
 {
     use HasNumericRecordKey;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = WeatherLocation::class;
 
