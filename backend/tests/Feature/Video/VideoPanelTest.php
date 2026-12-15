@@ -147,6 +147,17 @@ test('the list searches by title, filters by source, playlist and section (8.10)
         ->filterTable('section', $podcast)->assertCanSeeTableRecords([$a])->assertCanNotSeeTableRecords([$b]);
 });
 
+test('each row\'s picture is named by its video: the cell is a link, and a link around a picture alone needs a name', function () {
+    $video = panelVideo('ccccccccccc', 'جولة في المنطقة الصناعية');
+    DB::table('youtube_videos')->where('video_id', $video->id)->update(['thumbnail_url' => 'https://i.ytimg.com/vi/ccccccccccc/hqdefault.jpg']);
+
+    $html = Livewire::test(ListVideos::class)->assertCanSeeTableRecords([$video])->html();
+
+    expect($html)->toMatch('/<img[^>]*src="https:\/\/i\.ytimg\.com\/vi\/ccccccccccc\/hqdefault\.jpg"[^>]*>/')
+        ->and(preg_match('/<img[^>]*src="https:\/\/i\.ytimg\.com\/vi\/ccccccccccc\/hqdefault\.jpg"[^>]*>/', $html, $img))->toBe(1)
+        ->and($img[0])->toContain('alt="جولة في المنطقة الصناعية"');
+});
+
 test('a bad filter value never reaches the query', function () {
     panelVideo();
 

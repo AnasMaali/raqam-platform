@@ -140,7 +140,9 @@ class VideoResource extends Resource
             ->defaultSort('id', 'desc')
             ->modifyQueryUsing(fn (Builder $query) => $query->with('youtube', 'poster'))
             ->columns([
-                ImageColumn::make('thumb')->label('')->state(fn (Video $v) => self::thumbnail($v))->imageHeight('4rem')->extraImgAttributes(['loading' => 'lazy', 'alt' => '']),
+                // Each cell is a link to the video: the picture names it, or that cell's link would have no name.
+                ImageColumn::make('thumb')->label('')->state(fn (Video $v) => self::thumbnail($v))->imageHeight('4rem')
+                    ->extraImgAttributes(fn (Video $record) => ['loading' => 'lazy', 'alt' => $record->title()]),
                 TextColumn::make('title')->label('العنوان')->state(fn (Video $v) => $v->title())->wrap()->limit(70)
                     ->searchable(query: fn (Builder $query, string $search) => $query->search($search)),
                 TextColumn::make('source')->label('المصدر')->badge()->formatStateUsing(fn ($state) => $state === 'youtube' ? 'يوتيوب' : 'مقطع'),
