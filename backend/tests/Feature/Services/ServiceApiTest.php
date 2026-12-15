@@ -32,9 +32,13 @@ function apiService(array $overrides = []): Service
     return $s;
 }
 
+/** A press as the site's server reports it: its token, the visitor's address and browser. */
 function pressContact(string $slug, string $channel, array $headers = [], string $agent = PERSON_AGENT)
 {
-    return test()->flushHeaders()->withHeaders(['User-Agent' => $agent] + $headers)->postJson('/api/v1/services/'.rawurlencode($slug).'/contact', ['channel' => $channel]);
+    config(['raqam.api.site_token' => 'services-site-token']);
+
+    return test()->flushHeaders()->withHeaders($headers + ['X-Raqam-Site-Token' => 'services-site-token', 'X-Raqam-Visitor-Ip' => '203.0.113.7', 'X-Raqam-Visitor-Ua' => $agent, 'User-Agent' => 'node'])
+        ->postJson('/api/v1/services/'.rawurlencode($slug).'/contact', ['channel' => $channel]);
 }
 
 test('the prices page lists visible services by group with prices ready to show, in the contract shape', function () {
