@@ -127,6 +127,28 @@
     box-shadow: inset -3px 0 0 var(--color-primary-400);
 }
 
+/* Keyboard focus in the sidebar and the top bar: Filament hides the outline of these buttons and only tints them grey,
+   which the eye cannot find; they draw the panel's focus ring instead (PanelContrast, "The focus ring"; tested in
+   e2e/tests/panel-focus.spec.ts). Drawn inside the button, so the sidebar's edge never cuts it. */
+.fi-sidebar-item-btn:focus-visible,
+.fi-sidebar-group-btn:focus-visible,
+.fi-sidebar-group-collapse-btn:focus-visible,
+.fi-sidebar-group-dropdown-trigger-btn:focus-visible,
+.fi-sidebar-database-notifications-btn:focus-visible,
+.fi-topbar-item-btn:focus-visible {
+    outline: 2px solid var(--color-primary-600);
+    outline-offset: -2px;
+}
+
+:root.dark .fi-sidebar-item-btn:focus-visible,
+:root.dark .fi-sidebar-group-btn:focus-visible,
+:root.dark .fi-sidebar-group-collapse-btn:focus-visible,
+:root.dark .fi-sidebar-group-dropdown-trigger-btn:focus-visible,
+:root.dark .fi-sidebar-database-notifications-btn:focus-visible,
+:root.dark .fi-topbar-item-btn:focus-visible {
+    outline-color: var(--color-primary-400);
+}
+
 /* Figures line up in tables, stats and page numbers; elsewhere they stay proportional (DESIGN.md, "Numbers"). */
 .fi-ta-cell,
 .fi-ta-summary-row,
