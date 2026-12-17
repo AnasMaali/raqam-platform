@@ -30,11 +30,13 @@ function screenService(array $overrides = []): Service
 }
 
 test('a service with a price, what it includes, an FAQ and an offer is created from the screen', function () {
+    // Read once: the clock can pass an hour between typing the time and checking it.
+    $endsAt = now('Asia/Hebron')->addDays(2);
     Livewire::test(CreateService::class)
         ->fillForm([
             'group_id' => $this->group, 'name_ar' => 'حلقة بودكاست', 'summary' => 'حلقة مصوّرة.', 'is_active' => true,
             'price_mode' => 'fixed', 'price' => '16.12', 'currency_code' => 'ILS', 'price_note' => 'للحلقة',
-            'offer' => true, 'sale_price' => '9.99', 'sale_ends_at' => now('Asia/Hebron')->addDays(2)->format('Y-m-d H:i:s'),
+            'offer' => true, 'sale_price' => '9.99', 'sale_ends_at' => $endsAt->format('Y-m-d H:i:s'),
             'deliverables' => [['label' => 'تصوير'], ['label' => 'مونتاج']], 'faqs' => [['question' => 'متى؟', 'answer' => 'قريباً.', 'is_published' => true]],
         ])
         ->call('create')->assertHasNoFormErrors();
@@ -43,7 +45,7 @@ test('a service with a price, what it includes, an FAQ and an offer is created f
     expect($s->only(['price_amount', 'sale_price_amount', 'currency_code', 'slug']))->toBe(['price_amount' => 1612, 'sale_price_amount' => 999, 'currency_code' => 'ILS', 'slug' => 'حلقة-بودكاست'])
         ->and($s->deliverables())->toBe(['تصوير', 'مونتاج'])
         // Typed in Palestine time, stored in UTC.
-        ->and($s->sale_ends_at->setTimezone('Asia/Hebron')->format('Y-m-d H'))->toBe(now('Asia/Hebron')->addDays(2)->format('Y-m-d H'));
+        ->and($s->sale_ends_at->setTimezone('Asia/Hebron')->format('Y-m-d H'))->toBe($endsAt->format('Y-m-d H'));
 });
 
 test('a wrong price is refused under its field and nothing is saved', function (string $field, string $value) {
