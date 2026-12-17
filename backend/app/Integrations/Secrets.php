@@ -13,7 +13,7 @@ final class Secrets
     /** Config entries that hold a key for an outside service. */
     private const KEYS = ['raqam.youtube.key', 'raqam.weather.key', 'raqam.search.key', 'raqam.api.site_token',
         'raqam.newsletter.brevo.key', 'raqam.newsletter.brevo.webhook_token', 'raqam.turnstile.secret',
-        'raqam.turnstile.panel.secret'];
+        'raqam.turnstile.panel.secret', 'raqam.edge_cache.token'];
 
     public static function scrub(string $text): string
     {

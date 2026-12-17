@@ -2,13 +2,16 @@
 
 namespace App\Jobs;
 
+use App\Seo\EdgeCache;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Http;
 
 /**
  * Tells the website that content changed so it refreshes within seconds (decision 21.16). The body is signed
- * with HMAC-SHA256 over "{timestamp}.{body}" so the site can check who sent it and refuse old copies.
+ * with HMAC-SHA256 over "{timestamp}.{body}" so the site can check who sent it and refuse old copies. Once the site has
+ * refreshed, the addresses it names are purged from Cloudflare's cache too (App\Seo\EdgeCache), never before: Cloudflare
+ * would only fetch the old page again.
  */
 class SendSiteWebhook implements ShouldQueue
 {
@@ -48,5 +51,9 @@ class SendSiteWebhook implements ShouldQueue
         Http::timeout(5)->withBody($body, 'application/json')
             ->withHeaders(['X-Raqam-Timestamp' => $time, 'X-Raqam-Signature' => 'sha256='.$signature])
             ->post((string) config('raqam.site_webhook.url'))->throw();
+
+        if (EdgeCache::configured() && ($urls = EdgeCache::urlsFor($this->payload)) !== []) {
+            PurgeEdgeCache::dispatch($urls);
+        }
     }
 }

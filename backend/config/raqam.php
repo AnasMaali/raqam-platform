@@ -193,6 +193,18 @@ return [
     ],
 
     /*
+    | Cloudflare's cache of the site's pages (QA-11, finding 14b). Cloudflare keeps a page for the s-maxage the site sends
+    | (docs/deployment-requirements.md, "Cloudflare's cache of the site's pages"). Once the webhook above has refreshed
+    | the site's own cache, the addresses it names are purged from Cloudflare's too, by URL (App\Seo\EdgeCache). Off
+    | while the zone id or the token is empty. The token may only purge this zone's cache (permission "Cache Purge").
+    */
+    'edge_cache' => [
+        'zone' => env('CLOUDFLARE_ZONE_ID'),
+        'token' => env('CLOUDFLARE_PURGE_TOKEN'),
+        'api' => 'https://api.cloudflare.com/client/v4',
+    ],
+
+    /*
     | IndexNow (decision 23.11): Bing, Yandex and the others are told about every published, edited or deleted address
     | right after the save is committed. The key is not a secret (the website serves it at /{key}.txt, from its own
     | environment, with the same value); it lives in .env so it never sits in the repository. Empty = nothing is sent.
