@@ -9,6 +9,7 @@ backend/.env.*
 backend/vendor
 backend/node_modules
 backend/public/build
+backend/public/.htaccess
 backend/public/hot
 backend/public/storage
 backend/public/css/filament

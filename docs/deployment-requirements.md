@@ -169,10 +169,22 @@ edge server"). Check it once more on staging, the way `backend/scripts/qa-outsid
   frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'` from the environment's web server.
   An SVG or a PDF there is sandboxed: `Content-Security-Policy: sandbox; default-src 'none'; img-src data:; style-src
   'unsafe-inline'; frame-ancestors 'none'`. PHP never sees these requests, so nothing in the application can add them.
+  They also carry `Strict-Transport-Security: max-age=31536000; includeSubDomains`, as PHP's answers do.
+- **How long a file is kept** (browsers and Cloudflare): `Cache-Control: public, max-age=31536000, immutable` on what
+  never changes under its name: the panel's built files (`/build/assets/…`, a hash of the content in each name) and the
+  media on the local disk (random names never reused: an original and its resized copies `_sm`, `_md`, `_lg`, `_xl`).
+  The square and share crops (`_thumb`, `_og`) are cut again under the same name when an editor moves the focal point:
+  `public, max-age=3600`. Filament's own files (`/css`, `/js`, `/fonts`) keep their names across versions: no long
+  cache.
+- **Hidden names are never served**: any part of a path starting with a dot answers 404 from the web server itself,
+  before PHP (`.htaccess`, a stray `.env`, `.git`, `.user.ini`), except `/.well-known/`. Laravel's `public/.htaccess`
+  (Apache rules Caddy never reads) is left out of the image. Checked by `deploy/web/test-web.sh` in CI.
 - **The media on R2** (`MEDIA_DISK=r2`, production) are served by Cloudflare from their own subdomain (`R2_PUBLIC_URL`),
   never by these servers. The same rules are set there in Cloudflare, as a Response Header Transform Rule on that
   hostname: `X-Content-Type-Options: nosniff` on everything, and the sandbox policy above on paths ending in `.svg`,
-  `.svgz` or `.pdf`.
+  `.svgz` or `.pdf`. The cache lifetimes are the same as the web server's (above), in the same rule: `Cache-Control:
+  public, max-age=31536000, immutable` on every file, except `public, max-age=3600` on names ending in `_thumb.<ext>` or
+  `_og.<ext>` (the crops a new focal point cuts again under the same name).
 - **HSTS on the back end**: PHP sends it on https requests (it sees https through the trusted proxies), and Cloudflare
   sends it on every answer (below, "Cloudflare's settings").
 
