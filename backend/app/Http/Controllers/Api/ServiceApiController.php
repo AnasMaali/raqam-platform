@@ -62,7 +62,10 @@ class ServiceApiController extends ApiController
         ]]);
     }
 
-    /** 14.9: the site reports a press on a contact button of a visible service. Always 204 for a well-formed report. */
+    /**
+     * 14.9: the site reports a press on a contact button of a visible service. Always 204 for a well-formed report; counted
+     * only when the site's server sends it with the visitor's address (like the views of ads), never for anyone else.
+     */
     public function contact(Request $request, string $slug): JsonResponse|Response
     {
         if (! $request->isJson()) {
@@ -76,7 +79,9 @@ class ServiceApiController extends ApiController
         if ($id === null) {
             return $this->notFound();
         }
-        ContactClicks::record((int) $id, $validator->validated()['channel'], SiteToken::visitorIp($request), SiteToken::visitorAgent($request));
+        if (($visitor = SiteToken::visitor($request)) !== null) {
+            ContactClicks::record((int) $id, $validator->validated()['channel'], $visitor, SiteToken::visitorAgent($request));
+        }
 
         return response()->noContent()->withHeaders(['Cache-Control' => 'no-store']);
     }
