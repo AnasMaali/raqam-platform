@@ -92,12 +92,18 @@
 # page asked on a timer: an overloaded server answers it late with the rest, and the only colour taken out for that
 # would leave every visitor, cached pages included, with an empty 503 (QA-11, finding 14). A new colour is put in
 # service only once its own health check passes (deploy/site-switch.sh).
+# At most 128 connections to a colour at once; a request past them waits here for one to come free. A busy site's
+# server stops taking new connections, and past its queue of waiting ones (511) the kernel drops the next: the
+# connection would time out and the visitor get an empty 502 (2689 dropped in the rehearsal at 50 visitors a second).
 (colours) {
 	lb_policy first
 	lb_try_duration 10s
 	lb_try_interval 250ms
 	fail_duration 2s
 	max_fails 1
+	transport http {
+		max_conns_per_host 128
+	}
 }
 
 # The back end's web server: restarted by every release (deploy/release.sh), so a request that cannot reach it waits up

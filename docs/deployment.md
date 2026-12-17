@@ -141,8 +141,11 @@ tries the other for up to 10 s: any method when the connection failed, and a GET
 colour whose connection failed is left aside for 2 s, then tried again. The edge asks no health page on a timer: an
 overloaded server answers it late, with every other request, and taking the only colour out for that would turn slow
 answers into an empty 503 for every visitor, cached pages included (at 50 visitors a second in the rehearsal: QA-11,
-finding 14). So a slow site stays in service, and only a colour that cannot be reached leaves. A new colour is put
-in service by `deploy/site-switch.sh` once its own health check passes; it needs nothing from the edge. The back end's web server is restarted by every
+finding 14). So a slow site stays in service, and only a colour that cannot be reached leaves. The edge also opens
+at most 128 connections to a colour: a request past them waits at the edge for one to come free, instead of being
+one more connection that the busy site's server would not take (its queue holds 511; past that the kernel drops the
+connection and the edge would answer an empty 502). An overloaded site answers late, never empty. A new colour is
+put in service by `deploy/site-switch.sh` once its own health check passes; it needs nothing from the edge. The back end's web server is restarted by every
 release: a request that cannot reach it waits up to 10 s.
 
 **No access log.** The edge writes only its own start, stop and errors. Visitors' addresses are in Cloudflare's logs
