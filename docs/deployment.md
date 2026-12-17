@@ -92,6 +92,29 @@ Only a staging site build passes 8 GB on paper, and only if every container sat 
 the order above cover it: the build would be the one stopped. Each build prints the builder's peak (below), so the
 figures can be checked on the server itself.
 
+### PHP-FPM's workers (`RAQAM_FPM_MAX_CHILDREN`)
+
+Each worker serves one request at a time; past them, requests wait in FPM's queue. Two limits, and the smaller wins:
+
+- **CPUs:** `(CPUs − 2) × 2.5`. A busy worker uses about 0.4 of a CPU and spends the rest waiting for PostgreSQL and
+  Redis (rehearsal, 10 workers all busy on article reads: 3.6 to 3.9 CPUs, about 36 reads a second, 0 errors). Two
+  CPUs stay for PostgreSQL, the site and the rest. More workers than that only queue in the kernel instead of in FPM.
+- **Memory:** `(RAQAM_APP_MEMORY − 256 MB) ÷ 16 MB`. 256 MB is room for one request at PHP's `memory_limit` (an
+  image being re-encoded); 16 MB a busy worker with margin (measured: the whole container, 10 busy workers, peaked at
+  117 MB, about 11 MB a worker with the shared cache).
+
+On the server, from the checkout (production; staging keeps 3, it shares the CPUs with production):
+
+```sh
+awk -v c="$(nproc)" -v m="$(sed -n 's/^RAQAM_APP_MEMORY=\([0-9]*\)m$/\1/p' deploy/environments/production.env)" 'BEGIN { cpu = int((c - 2) * 2.5); mem = int((m - 256) / 16); n = cpu < mem ? cpu : mem; if (n < 2) n = 2; printf "%d CPUs: %d, %d MB: %d -> RAQAM_FPM_MAX_CHILDREN=%d\n", c, cpu, m, mem, n }'
+```
+
+An 8-CPU server with 768 MB gives 15 (CPUs 15, memory 32); a 4-CPU one, 5. Put the value in
+`deploy/environments/production.env` and release. Then, at a busy hour: `deploy/compose.sh production logs app | grep -c
+"max_children"` counts the times every worker was busy (FPM writes "server reached pm.max_children"), and `docker stats
+--no-stream raqam-production-app-1` shows the CPUs PHP takes. Many such lines with CPUs to spare: one or two workers
+more; PHP near `(CPUs − 2) × 100 %`: no more workers, the server needs CPUs.
+
 ## The edge server
 
 One Caddy for both environments (`deploy/edge/Caddyfile`, image `raqam-edge:<commit>`, its own compose project
