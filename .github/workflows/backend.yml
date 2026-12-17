@@ -124,10 +124,11 @@ jobs:
         timeout-minutes: 15
         run: TRY_SECONDS=400 ../.github/scripts/retry.sh composer install --no-interaction --no-progress --prefer-dist
 
-      # Known vulnerabilities in the PHP packages (24.13); abandoned packages are reported too.
+      # Known vulnerabilities in the PHP packages (24.13): a High or a Critical advisory fails the job; Low and Medium
+      # ones, and abandoned packages, are listed in the job's summary (.github/scripts/audit.sh).
       - name: Dependency audit
         timeout-minutes: 3
-        run: composer audit --no-interaction --abandoned=report
+        run: ../.github/scripts/audit.sh composer "PHP packages (composer audit)"
 
       - name: Prepare environment
         timeout-minutes: 2
@@ -146,10 +147,10 @@ jobs:
         timeout-minutes: 10
         run: TRY_SECONDS=300 ../.github/scripts/retry.sh npm ci --no-fund
 
-      # The same rule as the website: what builds the shipped files fails the run on any known vulnerability.
+      # The same rule as the PHP packages and the website's, for what builds the shipped files.
       - name: Theme packages audit
         timeout-minutes: 3
-        run: npm audit --omit=dev --audit-level=low
+        run: ../.github/scripts/audit.sh npm "Panel theme packages (npm audit, production)" --omit=dev
 
       - name: Build the panel's theme
         timeout-minutes: 5

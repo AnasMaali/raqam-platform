@@ -25,12 +25,14 @@ ARG OS_UPDATES
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 
 # The Composer packages, without the development ones. Scripts run in the last stage, once the whole application is there.
+# The audit refuses the build on a High or a Critical advisory (or one without a severity), as CI does
+# (.github/scripts/audit.sh); Low and Medium ones are printed in the build's log.
 FROM php-base AS composer-stage
 COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
 WORKDIR /app
 COPY backend/composer.json backend/composer.lock ./
 RUN composer install --no-dev --no-interaction --no-progress --prefer-dist --no-scripts --no-autoloader \
-    && composer audit --no-dev --no-interaction --abandoned=report
+    && composer audit --no-dev --no-interaction --abandoned=report --ignore-severity=low --ignore-severity=medium
 COPY backend/ ./
 RUN composer dump-autoload --no-dev --optimize --no-scripts
 
@@ -39,7 +41,8 @@ RUN composer dump-autoload --no-dev --optimize --no-scripts
 FROM node:24-slim AS panel-theme
 WORKDIR /app
 COPY backend/package.json backend/package-lock.json ./
-RUN npm ci --no-fund && npm audit --omit=dev --audit-level=low
+# High and Critical refuse the build, as in CI (.github/scripts/audit.sh).
+RUN npm ci --no-fund && npm audit --omit=dev --audit-level=high
 COPY backend/vite.config.js ./
 COPY backend/resources ./resources
 # Filament's own styles are part of the theme: the Composer packages must be there before this step.

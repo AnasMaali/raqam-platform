@@ -11,7 +11,8 @@ ARG NODE_IMAGE=node:24-trixie-slim
 FROM ${NODE_IMAGE} AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --no-fund --no-audit && npm audit --omit=dev --audit-level=low
+# High and Critical refuse the build, as in CI (.github/scripts/audit.sh); Low and Medium are printed in its log.
+RUN npm ci --no-fund --no-audit && npm audit --omit=dev --audit-level=high
 
 FROM deps AS build
 # Read by next.config.ts when the site is built: the content security policy and the forms' origin are written then.

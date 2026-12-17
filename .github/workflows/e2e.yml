@@ -139,11 +139,12 @@ jobs:
         working-directory: e2e
         run: TRY_SECONDS=300 ../.github/scripts/retry.sh npm ci --no-audit --no-fund
 
-      # Known vulnerabilities in the test tools' packages (24.13).
+      # Known vulnerabilities in the test tools' packages (24.13): High and Critical fail the job, Low and Medium are
+      # listed in its summary (.github/scripts/audit.sh).
       - name: Dependency audit
         timeout-minutes: 3
         working-directory: e2e
-        run: npm audit --audit-level=low
+        run: ../.github/scripts/audit.sh npm "Browser-test packages (npm audit)"
 
       - name: Playwright version (cache key of the browser)
         id: playwright

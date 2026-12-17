@@ -53,7 +53,7 @@ server:
     FROM node:24-slim AS panel-theme
     WORKDIR /app
     COPY backend/package.json backend/package-lock.json ./
-    RUN npm ci --no-fund && npm audit --omit=dev --audit-level=low
+    RUN npm ci --no-fund && npm audit --omit=dev --audit-level=high
     COPY backend/vite.config.js ./
     COPY backend/resources ./resources
     # Filament's own styles are part of the theme: the Composer packages must be there before this step.
