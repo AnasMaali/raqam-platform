@@ -13,6 +13,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Support\Facades\DB;
+use Mpdf\Mpdf;
 
 /**
  * Draws the invoice's PDF, keeps it as a private file attached to the invoice (once, 16.9), and mails it to the customer
@@ -49,11 +50,13 @@ class SendInvoice implements ShouldQueue
     /** @param  array<string, mixed>  $doc */
     public static function pdf(array $doc): string
     {
-        $pdf = OfflinePdf::make(['mode' => 'utf-8', 'format' => 'A4', 'directionality' => 'rtl', 'autoScriptToLang' => true, 'autoLangToFont' => true]);
-        $pdf->SetTitle('فاتورة '.$doc['invoice']->number);
         $money = fn (int|string $minor) => Money::display((int) $minor, (int) $doc['invoice']->minor_units).' '.$doc['invoice']->symbol;
-        $pdf->WriteHTML(view('invoices.pdf', [...$doc, 'money' => $money])->render());
+        $html = view('invoices.pdf', [...$doc, 'money' => $money])->render();
 
-        return $pdf->Output('', 'S');
+        return OfflinePdf::draw(['mode' => 'utf-8', 'format' => 'A4', 'directionality' => 'rtl', 'autoScriptToLang' => true, 'autoLangToFont' => true],
+            function (Mpdf $pdf) use ($doc, $html) {
+                $pdf->SetTitle('فاتورة '.$doc['invoice']->number);
+                $pdf->WriteHTML($html);
+            });
     }
 }

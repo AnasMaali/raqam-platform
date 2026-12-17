@@ -104,13 +104,10 @@ test('the PDF reads nothing while it is drawn: no file of the server, no address
     for ($i = 0; $i < 50 && @file_get_contents("http://127.0.0.1:{$port}/picture.png") === false; $i++) {
         usleep(100_000);
     }
-    $draw = function (string $html) {
-        $pdf = OfflinePdf::make(['mode' => 'utf-8']);
+    $draw = fn (string $html) => OfflinePdf::draw(['mode' => 'utf-8'], function (Mpdf\Mpdf $pdf) use ($html) {
         $pdf->showImageErrors = false;
         $pdf->WriteHTML($html);
-
-        return $pdf->Output('', 'S');
-    };
+    });
 
     try {
         expect($draw('<p>نص</p><img src="'.$png.'">'))->not->toContain('/Subtype /Image')
