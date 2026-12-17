@@ -33,6 +33,11 @@ if [ -n "$(git -C "$root" status --porcelain)" ] && [ "${RAQAM_ALLOW_DIRTY:-}" !
 fi
 tag=$(git -C "$root" rev-parse --short=12 HEAD)
 
+# A site is built with its environment's two shared secrets, checked against the running API before anything starts.
+if [ "$what" = site ]; then
+    "$here/check-site-secrets.sh" "$dir" "raqam-$env-build" || exit 1
+fi
+
 # The back end's images hold nothing of an environment: a commit built for one is not built again for the other.
 built=no
 [ "$what" = backend ] && docker image inspect "raqam-backend:$tag" "raqam-web:$tag" "raqam-backup:$tag" >/dev/null 2>&1 && built=yes
@@ -131,7 +136,6 @@ case "$what" in
         site_env="$dir/site.env"
         value() { sed -n "s/^$1=//p" "$site_env" | tail -n 1 | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/"; }
         API_SITE_TOKEN=$(value API_SITE_TOKEN)
-        [ -n "$API_SITE_TOKEN" ] || { echo "API_SITE_TOKEN is empty in $site_env." >&2; exit 2; }
         export API_SITE_TOKEN
         docker buildx build --builder "$builder" --load --progress plain \
             --build-arg OS_UPDATES="$os_updates" \
