@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Guests;
 
 use App\Filament\Actions\BulkRecords;
 use App\Filament\Concerns\HasNumericRecordKey;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Forms\MediaSelect;
 use App\Filament\Forms\OrganizationSelect;
 use App\Filament\Forms\SeoSection;
@@ -41,6 +42,7 @@ use Illuminate\Support\Facades\DB;
 class GuestResource extends Resource
 {
     use HasNumericRecordKey;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = Guest::class;
 

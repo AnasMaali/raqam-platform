@@ -4,6 +4,7 @@ namespace App\Filament\Pages;
 
 use App\Analytics\StatsExport;
 use App\Analytics\StatsReport;
+use App\Filament\Concerns\PageNeedsPermission;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
@@ -27,6 +28,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  */
 class Statistics extends Page
 {
+    use PageNeedsPermission;
+
     protected static ?string $slug = 'statistics';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedPresentationChartLine;

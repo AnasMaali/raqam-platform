@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Faqs;
 
 use App\Filament\Actions\BulkRecords;
 use App\Filament\Concerns\HasNumericRecordKey;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Resources\Faqs\Pages\CreateFaq;
 use App\Filament\Resources\Faqs\Pages\EditFaq;
 use App\Filament\Resources\Faqs\Pages\ListFaqs;
@@ -27,6 +28,7 @@ use Illuminate\Database\Eloquent\Builder;
 class FaqResource extends Resource
 {
     use HasNumericRecordKey;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = Faq::class;
 

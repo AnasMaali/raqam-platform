@@ -5,6 +5,7 @@ namespace App\Filament\Resources\AuditLogs;
 use App\Audit\AuditFieldNames;
 use App\Audit\AuditSubjects;
 use App\Filament\Concerns\HasNumericRecordKey;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Resources\AuditLogs\Pages\ListAuditLogs;
 use App\Filament\Resources\AuditLogs\Pages\ViewAuditLog;
 use App\Models\AuditLog;
@@ -40,6 +41,7 @@ use Illuminate\Support\Facades\DB;
 class AuditLogResource extends Resource
 {
     use HasNumericRecordKey;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = AuditLog::class;
 

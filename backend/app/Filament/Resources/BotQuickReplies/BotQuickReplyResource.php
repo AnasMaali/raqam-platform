@@ -5,6 +5,7 @@ namespace App\Filament\Resources\BotQuickReplies;
 use App\Chat\KnowledgeBase;
 use App\Filament\Actions\BulkRecords;
 use App\Filament\Concerns\HasNumericRecordKey;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Resources\BotQuickReplies\Pages\ManageBotQuickReplies;
 use App\Models\BotQuickReply;
 use BackedEnum;
@@ -27,6 +28,7 @@ use Illuminate\Support\Facades\DB;
 class BotQuickReplyResource extends Resource
 {
     use HasNumericRecordKey;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = BotQuickReply::class;
 

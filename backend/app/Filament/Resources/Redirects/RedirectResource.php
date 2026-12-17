@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Redirects;
 
 use App\Filament\Actions\BulkRecords;
 use App\Filament\Concerns\HasNumericRecordKey;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Resources\Redirects\Pages\ManageRedirects;
 use App\Models\Redirect;
 use App\Panel\PanelDate;
@@ -29,6 +30,7 @@ use Illuminate\Database\Eloquent\Builder;
 class RedirectResource extends Resource
 {
     use HasNumericRecordKey;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = Redirect::class;
 

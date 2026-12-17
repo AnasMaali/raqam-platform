@@ -6,6 +6,7 @@ use App\Chat\BotLibrary;
 use App\Chat\KnowledgeBase;
 use App\Filament\Actions\BulkRecords;
 use App\Filament\Concerns\HasNumericRecordKey;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Resources\BotEntries\Pages\CreateBotEntry;
 use App\Filament\Resources\BotEntries\Pages\EditBotEntry;
 use App\Filament\Resources\BotEntries\Pages\ListBotEntries;
@@ -39,6 +40,7 @@ use Illuminate\Support\Facades\DB;
 class BotEntryResource extends Resource
 {
     use HasNumericRecordKey;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = BotEntry::class;
 

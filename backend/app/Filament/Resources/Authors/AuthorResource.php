@@ -5,6 +5,7 @@ namespace App\Filament\Resources\Authors;
 use App\Filament\Actions\BulkRecords;
 use App\Filament\Concerns\HasNumericRecordKey;
 use App\Filament\Concerns\NormalizedGlobalSearch;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Forms\MediaSelect;
 use App\Filament\Forms\SeoSection;
 use App\Filament\Resources\Authors\Pages\CreateAuthor;
@@ -41,6 +42,7 @@ use Illuminate\Database\Eloquent\SoftDeletingScope;
 class AuthorResource extends Resource
 {
     use HasNumericRecordKey, NormalizedGlobalSearch;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = Author::class;
 

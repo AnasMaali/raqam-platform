@@ -5,6 +5,7 @@ namespace App\Filament\Resources\Videos;
 use App\Filament\Actions\BulkRecords;
 use App\Filament\Concerns\HasNumericRecordKey;
 use App\Filament\Concerns\NormalizedGlobalSearch;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Forms\MediaSelect;
 use App\Filament\Resources\Videos\Pages\CreateVideo;
 use App\Filament\Resources\Videos\Pages\EditVideo;
@@ -38,7 +39,6 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletingScope;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\HtmlString;
 
 /**
@@ -48,6 +48,7 @@ use Illuminate\Support\HtmlString;
 class VideoResource extends Resource
 {
     use HasNumericRecordKey, NormalizedGlobalSearch;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = Video::class;
 
@@ -188,12 +189,6 @@ class VideoResource extends Resource
 
     /** A video is found by the title the site shows or the one YouTube gave (Video::title()). */
     protected static ?string $recordTitleAttribute = 'display_title';
-
-    /** The video library's screens, and its place in the quick search, for whoever may manage videos. */
-    public static function canViewAny(): bool
-    {
-        return Gate::allows('videos.manage') && parent::canViewAny();
-    }
 
     protected static function globalSearchText(): string
     {

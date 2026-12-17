@@ -5,6 +5,7 @@ namespace App\Filament\Resources\MediaAssets;
 use App\Filament\Actions\Destructive;
 use App\Filament\Concerns\HasNumericRecordKey;
 use App\Filament\Concerns\NormalizedGlobalSearch;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Forms\Components\FocalPoint;
 use App\Filament\Resources\MediaAssets\Pages\CreateMediaAsset;
 use App\Filament\Resources\MediaAssets\Pages\EditMediaAsset;
@@ -46,6 +47,7 @@ use Illuminate\Support\Number;
 class MediaAssetResource extends Resource
 {
     use HasNumericRecordKey, NormalizedGlobalSearch;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = MediaAsset::class;
 

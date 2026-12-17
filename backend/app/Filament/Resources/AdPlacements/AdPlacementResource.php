@@ -5,6 +5,7 @@ namespace App\Filament\Resources\AdPlacements;
 use App\Ads\AdPlacements;
 use App\Ads\AdRejected;
 use App\Ads\AdSlots;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Forms\MediaSelect;
 use App\Filament\Resources\AdPlacements\Pages\ManageAdPlacements;
 use App\Models\AdPlacement;
@@ -31,6 +32,8 @@ use Illuminate\Support\Facades\DB;
  */
 class AdPlacementResource extends Resource
 {
+    use ResourceNeedsPermission;
+
     protected static ?string $model = AdPlacement::class;
 
     protected static ?string $slug = 'ad-placements';

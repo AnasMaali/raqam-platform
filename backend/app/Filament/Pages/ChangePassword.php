@@ -4,6 +4,7 @@ namespace App\Filament\Pages;
 
 use App\Auth\AdminPassword;
 use App\Auth\AdminPasswordChange;
+use App\Filament\Concerns\PageNeedsPermission;
 use Filament\Actions\Action;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\TextInput;
@@ -22,6 +23,8 @@ use Illuminate\Support\Facades\RateLimiter;
  */
 class ChangePassword extends Page
 {
+    use PageNeedsPermission;
+
     protected static ?string $slug = 'password';
 
     protected static bool $shouldRegisterNavigation = false;

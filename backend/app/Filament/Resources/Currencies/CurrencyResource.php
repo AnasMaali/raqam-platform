@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Currencies;
 
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Resources\Currencies\Pages\ManageCurrencies;
 use App\Integrations\DataProviders;
 use App\Integrations\ProviderAlerts;
@@ -46,6 +47,8 @@ use Illuminate\Validation\Rules\Unique;
  */
 class CurrencyResource extends Resource
 {
+    use ResourceNeedsPermission;
+
     protected static ?string $model = RateBoardCurrency::class;
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedCurrencyDollar;

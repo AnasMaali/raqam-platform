@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Synonyms;
 
 use App\Filament\Concerns\HasNumericRecordKey;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Resources\Synonyms\Pages\CreateSynonymGroup;
 use App\Filament\Resources\Synonyms\Pages\EditSynonymGroup;
 use App\Filament\Resources\Synonyms\Pages\ListSynonymGroups;
@@ -25,6 +26,7 @@ use Illuminate\Support\Facades\DB;
 class SynonymGroupResource extends Resource
 {
     use HasNumericRecordKey;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = SynonymGroup::class;
 

@@ -5,6 +5,7 @@ namespace App\Filament\Resources\Pages;
 use App\Content\StaticPages;
 use App\Filament\Actions\BulkRecords;
 use App\Filament\Concerns\HasNumericRecordKey;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Forms\SeoSection;
 use App\Filament\Resources\Pages\Pages\CreatePage;
 use App\Filament\Resources\Pages\Pages\EditPage;
@@ -34,6 +35,7 @@ use Illuminate\Database\Eloquent\Model;
 class PageResource extends Resource
 {
     use HasNumericRecordKey;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = Page::class;
 

@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Eras;
 
 use App\Filament\Concerns\HasNumericRecordKey;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Resources\Eras\Pages\ManageEras;
 use App\Models\Era;
 use App\Support\Deletion;
@@ -22,6 +23,7 @@ use Illuminate\Database\Eloquent\Builder;
 class EraResource extends Resource
 {
     use HasNumericRecordKey;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = Era::class;
 

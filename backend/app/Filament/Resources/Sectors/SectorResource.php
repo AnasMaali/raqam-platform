@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Sectors;
 
 use App\Filament\Concerns\HasNumericRecordKey;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Resources\Sectors\Pages\ManageSectors;
 use App\Models\Sector;
 use App\Support\ArabicSlug;
@@ -24,6 +25,7 @@ use Illuminate\Database\Eloquent\Builder;
 class SectorResource extends Resource
 {
     use HasNumericRecordKey;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = Sector::class;
 

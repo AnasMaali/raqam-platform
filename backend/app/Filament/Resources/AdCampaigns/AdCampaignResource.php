@@ -7,6 +7,7 @@ use App\Ads\AdPlacements;
 use App\Ads\AdRejected;
 use App\Ads\AdReport;
 use App\Filament\Concerns\HasNumericRecordKey;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Forms\AdvertiserSelect;
 use App\Filament\Forms\MediaSelect;
 use App\Filament\Resources\AdCampaigns\Pages\CampaignReport;
@@ -43,6 +44,7 @@ use Illuminate\Support\Facades\DB;
 class AdCampaignResource extends Resource
 {
     use HasNumericRecordKey;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = AdCampaign::class;
 

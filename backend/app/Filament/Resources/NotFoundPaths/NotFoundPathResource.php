@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\NotFoundPaths;
 
 use App\Analytics\MissingPages;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Resources\NotFoundPaths\Pages\ListNotFoundPaths;
 use App\Filament\Resources\Redirects\RedirectResource;
 use App\Models\NotFoundPath;
@@ -26,6 +27,8 @@ use Illuminate\Database\Eloquent\Model;
  */
 class NotFoundPathResource extends Resource
 {
+    use ResourceNeedsPermission;
+
     protected static ?string $model = NotFoundPath::class;
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedExclamationTriangle;

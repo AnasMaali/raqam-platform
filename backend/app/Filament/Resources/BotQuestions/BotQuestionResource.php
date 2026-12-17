@@ -5,6 +5,7 @@ namespace App\Filament\Resources\BotQuestions;
 use App\Chat\BotLibrary;
 use App\Chat\BotStats;
 use App\Filament\Concerns\HasNumericRecordKey;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Resources\BotEntries\BotEntryResource;
 use App\Filament\Resources\BotQuestions\Pages\ListBotQuestions;
 use App\Models\BotMessage;
@@ -30,6 +31,7 @@ use Illuminate\Validation\ValidationException;
 class BotQuestionResource extends Resource
 {
     use HasNumericRecordKey;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = BotMessage::class;
 

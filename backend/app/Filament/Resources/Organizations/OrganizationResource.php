@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Organizations;
 
 use App\Filament\Concerns\HasNumericRecordKey;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Forms\OrganizationSelect;
 use App\Filament\Resources\Organizations\Pages\ManageOrganizations;
 use App\Models\Organization;
@@ -26,6 +27,7 @@ use Illuminate\Support\Facades\DB;
 class OrganizationResource extends Resource
 {
     use HasNumericRecordKey;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = Organization::class;
 

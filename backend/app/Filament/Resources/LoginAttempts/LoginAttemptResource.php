@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\LoginAttempts;
 
 use App\Filament\Concerns\HasNumericRecordKey;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Resources\AuditLogs\AuditLogResource;
 use App\Filament\Resources\LoginAttempts\Pages\ListLoginAttempts;
 use App\Models\LoginAttempt;
@@ -30,6 +31,7 @@ use Illuminate\Support\Facades\DB;
 class LoginAttemptResource extends Resource
 {
     use HasNumericRecordKey;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = LoginAttempt::class;
 

@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Playlists;
 
 use App\Filament\Actions\BulkRecords;
 use App\Filament\Concerns\HasNumericRecordKey;
+use App\Filament\Concerns\ResourceNeedsPermission;
 use App\Filament\Forms\MediaSelect;
 use App\Filament\Forms\SeoSection;
 use App\Filament\Forms\VideoSelect;
@@ -38,6 +39,7 @@ use Illuminate\Support\Facades\DB;
 class PlaylistResource extends Resource
 {
     use HasNumericRecordKey;
+    use ResourceNeedsPermission;
 
     protected static ?string $model = Playlist::class;
 
