@@ -91,6 +91,8 @@ test('only an https address of a real host is accepted', function (string $url, 
     ['https://bank example.ps/', false],
     ["https://bank.example.ps/\nSet-Cookie:x", false],
     ['https://bank.example.ps\\@evil.example', false],
+    ["https://bank.example.ps/a\u{85}b", false],
+    ["https://bank.example.ps/a\u{9B}b", false],
     ['ftp://bank.example.ps', false],
     ['https://', false],
 ]);

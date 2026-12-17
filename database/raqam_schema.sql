@@ -1292,7 +1292,10 @@ CREATE TABLE house_ads (
   placement_code    varchar(20)  PRIMARY KEY REFERENCES ad_placements (code) ON DELETE CASCADE,
   desktop_media_id  bigint REFERENCES media_assets (id) ON DELETE RESTRICT,
   mobile_media_id   bigint REFERENCES media_assets (id) ON DELETE RESTRICT,
-  target_path       varchar(500) NOT NULL DEFAULT '/advertise' CHECK (target_path ~ '^(/|https?://)'),
+  -- A path of the site or a web address, as redirects.to_path: no backslash and no control character anywhere, and a
+  -- path never starts with two slashes (a browser reads "/\host" and "/<TAB>/host" as "//host", another site).
+  target_path       varchar(500) NOT NULL DEFAULT '/advertise'
+                    CHECK (target_path ~ '^(/([^/\\]|$)|https?://[^/\\])' AND target_path !~ '[\x01-\x1f\x7f-\x9f\\]'),
   is_active         boolean      NOT NULL DEFAULT true,
   updated_at        timestamptz  NOT NULL DEFAULT now(),
   CHECK (desktop_media_id IS NOT NULL OR mobile_media_id IS NOT NULL)
@@ -2142,7 +2145,9 @@ CREATE TABLE menu_items (
   page_id        integer     REFERENCES pages (id) ON DELETE CASCADE,
   category_id    integer     REFERENCES categories (id) ON DELETE CASCADE,
   section_id     smallint    REFERENCES sections (id) ON DELETE CASCADE,
-  url            varchar(500) CHECK (url ~ '^(/|https?://)'),
+  -- A path of the site or a web address, as redirects.to_path: a browser reads "/\host" and "/<TAB>/host" as "//host"
+  -- (another site), so no backslash and no control character anywhere, and a path never starts with two slashes.
+  url            varchar(500) CHECK (url ~ '^(/([^/\\]|$)|https?://[^/\\])' AND url !~ '[\x01-\x1f\x7f-\x9f\\]'),
   opens_new_tab  boolean     NOT NULL DEFAULT false,
   sort_order     integer     NOT NULL DEFAULT 0,
   is_active      boolean     NOT NULL DEFAULT true,

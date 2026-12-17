@@ -99,6 +99,33 @@ describe('ads', function () {
             'placement_code' => 'sidebar_mpu', 'desktop_media_id' => insertMedia(), 'target_path' => 'javascript:alert(1)',
         ])))->toThrow(QueryException::class, '"house_ads_target_path_check"');
     });
+
+    test('a house ad never sends a visitor to another host by a backslash, a control character or two slashes', function (string $target) {
+        ensureAdPlacements();
+
+        expect(rejected(fn () => DB::table('house_ads')->insert([
+            'placement_code' => 'sidebar_mpu', 'desktop_media_id' => insertMedia(), 'target_path' => $target,
+        ])))->toThrow(QueryException::class, '"house_ads_target_path_check"');
+    })->with([
+        'two slashes' => ['//evil.example'],
+        'slash and backslash' => ['/\\evil.example'],
+        'backslash later' => ['/x\\y'],
+        'backslash in a web address' => ['https://a.example\\@evil.example'],
+        'tab' => ["/\t/evil.example"],
+        'line break' => ["/\n/evil.example"],
+        'carriage return' => ["/\r/evil.example"],
+        'U+0001' => ["/a\x01b"],
+        'DEL' => ["/a\x7fb"],
+        'C1 U+0085' => ["/a\u{85}b"],
+        'no host' => ['http://'],
+    ]);
+
+    test('a house ad may link to an Arabic path with a query, or a web address', function (string $target) {
+        ensureAdPlacements();
+        DB::table('house_ads')->insert(['placement_code' => 'sidebar_mpu', 'desktop_media_id' => insertMedia(), 'target_path' => $target]);
+
+        expect(DB::table('house_ads')->where('target_path', $target)->exists())->toBeTrue();
+    })->with(['/خدمات?x=1#y', 'https://a.example/b', '/advertise']);
 });
 
 describe('services', function () {

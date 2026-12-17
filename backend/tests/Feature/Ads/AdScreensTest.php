@@ -121,6 +121,9 @@ test('a slot is edited with its house banner; a bad size or link is refused with
     $plain = ['house_desktop_media_id' => null, 'house_mobile_media_id' => null, 'empty_behavior' => 'hide'];
     foreach ([['desktop_width' => 5] + $plain, ['desktop_height' => 2001] + $plain, ['mobile_width' => 0] + $plain,
         ['house_target_path' => 'javascript:alert(1)'], ['house_target_path' => '//evil.example'], ['house_target_path' => 'http://evil.example'],
+        // What house_ads_target_path_check refuses is refused here first, with the message, never as a database error.
+        ['house_target_path' => '/\\evil.example'], ['house_target_path' => "/\t/evil.example"], ['house_target_path' => "/advertise\u{85}"],
+        ['house_target_path' => "https://a.example/x\u{85}"], ['house_target_path' => 'https://a.example\\x'],
         ['house_desktop_media_id' => adImage(728, 90)], ['empty_behavior' => 'nothing']] as $bad) {
         $x = Livewire::test(ManageAdPlacements::class)
             ->callAction(TestAction::make('edit')->table($slot->refresh()), $bad + [
