@@ -343,6 +343,23 @@ if [ "$mode" = stubs ]; then
     check "site-a stopped under load: all 150 requests answered 200" eval '[ "$(printf "%s\n" "$codes" | grep -c "^200$")" = 150 ]'
     cf "$PRODUCTION_SITE" /x
     check "… by site-b afterwards" is "$(field who)" production-site-b
+    # An overloaded colour answers late, never not at all. The only colour is frozen for 20 s: its connections are
+    # accepted and wait, as on a server whose every worker is busy (and whose health page waits with the rest). A
+    # request a second meanwhile: each must get the colour's answer once it moves again, none an empty 502/503 from the
+    # edge having taken the only colour out.
+    docker exec -d raqam-edgetest-cloudflare sh -c ": > /tmp/slow; i=0; while [ \$i -lt 30 ]; do
+        curl -s --max-time 90 --cacert /t/origin-ca.pem --cert /t/cloudflare.pem --key /t/cloudflare.key \
+          --connect-to $PRODUCTION_SITE:443:103.21.244.2:8443 -o /dev/null -w '%{http_code}\n' https://$PRODUCTION_SITE/x >> /tmp/slow &
+        sleep 1; i=\$((i + 1)); done; wait; touch /tmp/slow-done"
+    sleep 2
+    docker pause raqam-edgetest-stub-production-site-b >/dev/null
+    sleep 20
+    docker unpause raqam-edgetest-stub-production-site-b >/dev/null
+    for _ in $(seq 1 180); do docker exec raqam-edgetest-cloudflare test -f /tmp/slow-done && break; sleep 0.5; done
+    codes=$(docker exec raqam-edgetest-cloudflare cat /tmp/slow)
+    detail="$(printf '%s\n' "$codes" | sort | uniq -c | tr '\n' ' ')"
+    check "the only colour frozen for 20 s: all 30 requests answered 200 once it moves again" \
+        eval '[ "$(printf "%s\n" "$codes" | grep -c "^200$")" = 30 ]'
 else
     : "${RAQAM_PRODUCTION_ENV_DIR:?set RAQAM_PRODUCTION_ENV_DIR to the production directory of the rehearsal}"
     echo "The real chain: Cloudflare -> edge -> web -> PHP"
