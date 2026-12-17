@@ -173,7 +173,7 @@ class AppServiceProvider extends ServiceProvider
         Event::listen(CurrentDeviceLogout::class, fn (CurrentDeviceLogout $event) => $event->user && AdminAudit::logout($event->user, AdminAudit::PASSWORD_CHANGED));
 
         if ($this->app->isProduction() && ProductionChecks::appliesTo($this->app->runningInConsole(), $_SERVER['argv'][1] ?? null)) {
-            ProductionChecks::enforce();
+            ProductionChecks::enforce(servesRequests: ! $this->app->runningInConsole());
         }
     }
 }

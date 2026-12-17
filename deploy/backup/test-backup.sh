@@ -75,7 +75,11 @@ newest() { find "$(r2)/db" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort
 
 echo "Backups: $image"
 docker network create "$NET" >/dev/null
+# As deploy/compose.yaml starts an environment's: as postgres, without capabilities, on a read-only root with tmpfs for
+# its socket and /tmp, so the first start (the roles, init-raqam.sh) is proved under the same limits.
 docker run -d --name "$P-db" --network "$NET" -e POSTGRES_PASSWORD="$(openssl rand -hex 16)" \
+    --user postgres --cap-drop ALL --security-opt no-new-privileges:true --read-only \
+    --tmpfs /var/run/postgresql:size=1m,mode=1777 --tmpfs /tmp:size=16m,mode=1777 \
     -e RAQAM_DB="$DB" -e RAQAM_DB_OWNER="$OWNER" -e RAQAM_DB_APP="$APP" \
     -e RAQAM_DB_OWNER_PASSWORD="$owner_password" -e RAQAM_DB_APP_PASSWORD="$(openssl rand -hex 16)" \
     -v "$root/deploy/postgres/init-raqam.sh:/docker-entrypoint-initdb.d/10-raqam.sh:ro" postgres:16-trixie >/dev/null

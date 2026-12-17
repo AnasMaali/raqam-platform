@@ -199,7 +199,7 @@ server: it gives a Docker network one of Cloudflare's ranges.
     backend.env              the back end's settings and secrets
     owner.env                the schema owner's password (migrations only)
     site.env                 the website's settings and the site token
-    postgres.env             PostgreSQL's superuser and, for the first start, the two roles' passwords
+    postgres.env             PostgreSQL's superuser and the two roles' passwords: the first start only ("The containers")
     redis.env                Redis's password
     meilisearch.env          Meilisearch's master key
     backup.env               the backups' bucket, tokens and public key (deploy/env-files/backup.env.example)
@@ -215,6 +215,31 @@ No secret is in the repository, in `deploy/compose.yaml` or in any image. The co
 The back end caches its configuration and routes then, inside the container. `deploy/build.sh` checks every image it
 builds with `deploy/scan-image.sh`: every layer and the image's configuration are searched for every secret value in
 the environment's files, and the build fails if one is found.
+
+## The containers
+
+Every container runs with `no-new-privileges` and without any capability (`cap_drop: ALL`); none is privileged. What
+each one holds besides (`deploy/compose.yaml`; checked by `deploy/test-compose.sh` in CI):
+
+| Service | Runs as | Root filesystem | Secrets |
+|---|---|---|---|
+| `postgres` | `postgres` | read only; tmpfs for its socket folder and `/tmp` | none once the roles exist (below) |
+| `redis` | `redis` | read only; tmpfs `/tmp` | its password |
+| `meilisearch` | root of its own container, without capabilities (its image has no other user, its volume is root's) | read only; tmpfs `/tmp`, its temporary indexing files on its volume | its master key |
+| `web` | `nobody` | read only; tmpfs `/tmp` | none |
+| `app` | `www-data` | writable: it caches its configuration and routes at start, and PHP writes uploads to `/tmp` (up to the upload limit, too large for memory) | `backend.env` |
+| `worker`, `scheduler`, `migrate` | `www-data` | writable, as `app` | `backend.env` less the secrets only web requests use: `ADMIN_CODE_KEY`, `API_SITE_TOKEN`, `HEALTH_TOKEN`, `TURNSTILE_SECRET_KEY`, `TURNSTILE_PANEL_SECRET`, `BREVO_WEBHOOK_TOKEN` (blanked in `deploy/compose.yaml`; the back end asks for them only where it serves requests) |
+| `site-a`, `site-b` | `node` | writable: the image optimiser keeps its pictures in `.next/cache` | `site.env` |
+| `backup` | `www-data` | the image's | `owner.env`, `backup.env` |
+
+- **`postgres.env` is for the first start.** It makes the superuser and the two roles on an empty volume. Once the
+  environment has started once, move the file off the server (into the password manager) and recreate the container:
+  `deploy/compose.sh <environment> up -d postgres`. It then holds no password at all (`docker inspect` shows none);
+  compose reads the file only when it is there. The roles' passwords stay in `backend.env` and `owner.env`. Put the
+  file back only to start PostgreSQL on an empty volume again.
+- **A Redis volume made before Redis ran as `redis`** (a rehearsal, never a new server: a new volume takes the image's
+  ownership) holds root's files, which `redis` cannot write. Give them to it once, Redis stopped:
+  `docker run --rm -v <project>_redisdata:/data redis:8.2-alpine chown -R redis:redis /data`.
 
 ## The images
 
@@ -311,7 +336,7 @@ reachable from outside: "The edge server", above.
    ```
    The command asks for the master key (hidden) and prints the scoped key once. Put it in `backend.env` as
    `MEILISEARCH_KEY`. `APP_ENV=local` is for this one command only: production refuses to start without the key it is
-   about to make.
+   about to make. The roles exist now: move `postgres.env` off the server and recreate PostgreSQL ("The containers").
 4. Put the back end in service: `deploy/release.sh <environment> <tag>`. It migrates, applies the grants, and starts the
    back end (below). Then index everything once:
    `deploy/compose.sh <environment> exec app php artisan search:reindex`.

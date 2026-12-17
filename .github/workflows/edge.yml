@@ -3,8 +3,10 @@ name: Edge server
 # The edge server in front of both environments (deploy/edge): its image is built here as on the server, so a
 # configuration that does not load fails (caddy validate in deploy/edge.Dockerfile), and its checks run against that
 # image with throwaway certificates, a fake Cloudflare edge and stand-ins for both environments
-# (deploy/edge/test-edge.sh stubs). The environment's own web server's configuration is loaded the same way, and the
-# site build's check of its secrets runs against a stand-in API (deploy/test-site-secrets.sh).
+# (deploy/edge/test-edge.sh stubs). The environment's own web server's configuration is loaded the same way, its
+# headers and hidden names are checked over a throwaway public folder (deploy/web/test-web.sh), the containers'
+# hardening is read from the configuration compose would run (deploy/test-compose.sh), and the site build's check
+# of its secrets runs against a stand-in API (deploy/test-site-secrets.sh).
 on:
   push:
     branches: [main, "feature/**", "fix/**"]
@@ -15,7 +17,10 @@ on:
       - "deploy/build.sh"
       - "deploy/check-site-secrets.sh"
       - "deploy/test-site-secrets.sh"
-      - "deploy/web/Caddyfile"
+      - "deploy/web/**"
+      - "deploy/compose.yaml"
+      - "deploy/test-compose.sh"
+      - "deploy/backend.Dockerfile.dockerignore"
       - "deploy/environments/**"
       - ".github/workflows/edge.yml"
   pull_request:
@@ -26,7 +31,10 @@ on:
       - "deploy/build.sh"
       - "deploy/check-site-secrets.sh"
       - "deploy/test-site-secrets.sh"
-      - "deploy/web/Caddyfile"
+      - "deploy/web/**"
+      - "deploy/compose.yaml"
+      - "deploy/test-compose.sh"
+      - "deploy/backend.Dockerfile.dockerignore"
       - "deploy/environments/**"
       - ".github/workflows/edge.yml"
 
@@ -73,3 +81,11 @@ jobs:
       - name: The site build's secrets check (stand-in API)
         timeout-minutes: 5
         run: deploy/test-site-secrets.sh
+
+      - name: The environment's web server (headers, cache lifetimes, hidden names)
+        timeout-minutes: 5
+        run: deploy/web/test-web.sh
+
+      - name: The containers' hardening (compose configuration, both environments)
+        timeout-minutes: 5
+        run: deploy/test-compose.sh

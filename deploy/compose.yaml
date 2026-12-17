@@ -55,11 +55,33 @@ x-backend: &backend
     - ALL
   logging: *logging
 
+# The secrets only web requests use (sign-in codes, the site's token, Turnstile, the health page, Brevo's webhook): the
+# worker, the scheduler and the deploy's migrations run without them (App\Support\ProductionChecks asks for them only
+# where requests are served). Set here, they win over backend.env.
+x-request-only-secrets: &request-only-secrets
+  ADMIN_CODE_KEY: ""
+  API_SITE_TOKEN: ""
+  HEALTH_TOKEN: ""
+  TURNSTILE_SECRET_KEY: ""
+  TURNSTILE_PANEL_SECRET: ""
+  BREVO_WEBHOOK_TOKEN: ""
+
+# A read-only root filesystem with a small /tmp, for the services whose program writes only to its volume.
+x-read-only: &read-only
+  read_only: true
+  tmpfs:
+    - /tmp:size=16m,mode=1777
+
 services:
+  # As its own user (the image's entry point runs as any user that owns the data), without capabilities, on a read-only
+  # root: it writes to its volume, its socket folder and /tmp. postgres.env is needed only for the first start, which
+  # makes the roles (docs/deployment.md): it can then leave the server, and the container holds no password.
   postgres:
     image: postgres:16-trixie
+    user: postgres
     env_file:
       - path: ${RAQAM_ENV_DIR:?}/postgres.env
+        required: false
     environment:
       RAQAM_DB: ${RAQAM_DB:?}
       RAQAM_DB_OWNER: ${RAQAM_DB_OWNER:?}
@@ -77,6 +99,10 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./postgres/init-raqam.sh:/docker-entrypoint-initdb.d/10-raqam.sh:ro
+    read_only: true
+    tmpfs:
+      - /var/run/postgresql:size=1m,mode=1777
+      - /tmp:size=16m,mode=1777
     shm_size: 128m
     networks:
       - data
@@ -94,10 +120,17 @@ services:
     oom_score_adj: ${RAQAM_OOM_SCORE_ADJ:?}
     security_opt:
       - no-new-privileges:true
+    cap_drop:
+      - ALL
     logging: *logging
 
+  # As its own user (the command is not redis-server itself, so the image's entry point would not switch to it), without
+  # capabilities, on a read-only root: it writes only to its volume. A volume made before this ran as root needs its
+  # files given to redis once (docs/deployment.md).
   redis:
     image: redis:8.2-alpine
+    user: redis
+    <<: *read-only
     env_file:
       - path: ${RAQAM_ENV_DIR:?}/redis.env
     environment:
@@ -128,10 +161,16 @@ services:
     oom_score_adj: ${RAQAM_OOM_SCORE_ADJ:?}
     security_opt:
       - no-new-privileges:true
+    cap_drop:
+      - ALL
     logging: *logging
 
+  # Root inside its container (its image has no other user and its volume is root's), but without capabilities, on a
+  # read-only root. Its temporary files (indexing) go to its volume, not to memory.
   meilisearch:
     image: getmeili/meilisearch:v1.54.3
+    <<: *read-only
+    command: ["/bin/sh", "-c", "mkdir -p /meili_data/tmp && TMPDIR=/meili_data/tmp exec /bin/meilisearch"]
     env_file:
       - path: ${RAQAM_ENV_DIR:?}/meilisearch.env
     environment:
@@ -157,6 +196,8 @@ services:
     oom_score_adj: ${RAQAM_OOM_SCORE_ADJ:?}
     security_opt:
       - no-new-privileges:true
+    cap_drop:
+      - ALL
     logging: *logging
 
   # PHP-FPM: the API and the panel, reached only by this environment's web server.
@@ -184,6 +225,8 @@ services:
   worker:
     <<: *backend
     command: ["php", "artisan", "queue:work", "--sleep=1", "--max-time=3600", "--memory=256", "--no-interaction"]
+    environment:
+      <<: [*backend-environment, *request-only-secrets]
     stop_grace_period: 330s
     depends_on:
       postgres:
@@ -199,6 +242,8 @@ services:
   scheduler:
     <<: *backend
     command: ["php", "artisan", "schedule:work", "--no-interaction"]
+    environment:
+      <<: [*backend-environment, *request-only-secrets]
     stop_grace_period: 60s
     depends_on:
       postgres:
@@ -218,7 +263,7 @@ services:
       - path: ${RAQAM_ENV_DIR:?}/backend.env
       - path: ${RAQAM_ENV_DIR:?}/owner.env
     environment:
-      <<: *backend-environment
+      <<: [*backend-environment, *request-only-secrets]
       DB_USERNAME: ${RAQAM_DB_OWNER:?}
     command: ["php", "artisan", "raqam:install", "--no-interaction"]
     restart: "no"
@@ -276,8 +321,10 @@ services:
     logging: *logging
 
   # This environment's web server, in front of PHP-FPM (deploy/web/Caddyfile).
+  # On a read-only root: Caddy writes nothing but its own state folders (/data, /config, the image's volumes).
   web:
     image: raqam-web:${RAQAM_BACKEND_TAG:?}
+    <<: *read-only
     environment:
       PHP_UPSTREAM: app:9000
       EDGE_ADDRESS: ${RAQAM_EDGE_ADDRESS:?}
