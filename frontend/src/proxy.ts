@@ -77,6 +77,8 @@ const perPage = 12;
 
 export const config = {
   matcher: [
+    // The image optimiser: only its picture's address is checked (badPictureAddress below).
+    "/_next/image",
     "/(news|podcast|success-stories|made-in-nablus|history|initiatives|round-table|awareness)/:id/:slug*",
     "/(category|tag|author|guest)/:slug/:rest*",
     "/(news|podcast|success-stories|made-in-nablus|history|initiatives|round-table|awareness)",
@@ -343,7 +345,21 @@ export function routeOf(pathname: string): RouteKind {
   return "not-a-page";
 }
 
+/**
+ * The image optimiser fetches a local picture from this server. A backslash or a control character in its address
+ * makes one a URL parser reads differently ("/\\host/x.png" is "//host/x.png"): the optimiser then got a redirect from
+ * the site and answered a raw 500 (QA-11, finding 13). Refused with 400 before it runs; anything else is its own.
+ */
+export function badPictureAddress(url: string | null): boolean {
+  return url !== null && /[\\\u0000-\u001f\u007f-\u009f]/.test(url);
+}
+
 export async function proxy(request: NextRequest) {
+  if (request.nextUrl.pathname === "/_next/image") {
+    return badPictureAddress(request.nextUrl.searchParams.get("url"))
+      ? new NextResponse("Bad picture address", { status: 400, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } })
+      : NextResponse.next();
+  }
   // A mail program's one-click unsubscribe (RFC 8058) posts to the link in the newsletter itself; the page cannot take
   // a POST, its route can.
   if (request.method === "POST" && request.nextUrl.pathname === "/newsletter/unsubscribe") {
