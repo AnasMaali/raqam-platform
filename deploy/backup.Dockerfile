@@ -8,12 +8,16 @@
 # backup).
 
 ARG POSTGRES_IMAGE=postgres:16-trixie
-ARG RCLONE_IMAGE=rclone/rclone:1.71.2
+ARG RCLONE_IMAGE=rclone/rclone:1.75.1
 
 FROM ${RCLONE_IMAGE} AS rclone
 
 FROM ${POSTGRES_IMAGE} AS backup
+# The distribution's security fixes, also those published after the base image: OS_UPDATES is the build's day
+# (deploy/build.sh), so the first build of a day installs them again instead of reusing an older layer.
+ARG OS_UPDATES
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends age ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && age --version

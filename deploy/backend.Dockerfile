@@ -7,7 +7,7 @@
 # starts (deploy/compose.yaml), and the caches that hold them (config, routes) are written then, inside the container.
 
 ARG PHP_IMAGE=php:8.4-fpm-trixie
-ARG CADDY_IMAGE=caddy:2.10-alpine
+ARG CADDY_IMAGE=caddy:2.11-alpine
 
 # PHP with what the platform needs: PostgreSQL, Redis, GD with AVIF and WebP (docs/deployment-requirements.md, "Image
 # library"), intl, zip (spreadsheets), bcmath, exif, pcntl (the queue worker's timeouts), OPcache; ffmpeg and ffprobe
@@ -19,6 +19,10 @@ RUN install-php-extensions pdo_pgsql redis gd intl zip bcmath exif pcntl opcache
     && apt-get install -y --no-install-recommends ffmpeg libfcgi-bin \
     && rm -rf /var/lib/apt/lists/* \
     && php -r 'exit(function_exists("imageavif") && function_exists("imagewebp") ? 0 : 1);'
+# The distribution's security fixes, also those published after the base image: OS_UPDATES is the build's day
+# (deploy/build.sh), so the first build of a day installs them again instead of reusing an older layer.
+ARG OS_UPDATES
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 
 # The Composer packages, without the development ones. Scripts run in the last stage, once the whole application is there.
 FROM php-base AS composer-stage
@@ -81,6 +85,9 @@ COPY deploy/web/Caddyfile /etc/caddy/Caddyfile
 # A Caddyfile that does not load fails the build (the addresses are the compose file's, given here only to check it).
 RUN EDGE_ADDRESS=172.30.10.2 PHP_UPSTREAM=app:9000 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 COPY --from=app /app/public /app/public
+# Alpine's security fixes, also those published after the base image (OS_UPDATES: deploy/build.sh, as above).
+ARG OS_UPDATES
+RUN apk upgrade --no-cache
 # It listens on 8080, so the binary needs no capability; with one it would not start in a container without any
 # (deploy/compose.yaml: cap_drop ALL, no-new-privileges).
 RUN setcap -r /usr/bin/caddy

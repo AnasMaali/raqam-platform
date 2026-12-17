@@ -31,7 +31,7 @@ if [ -d /srv/raqam ]; then
 fi
 docker image inspect "raqam-edge:$tag" >/dev/null 2>&1 || { echo "No image raqam-edge:$tag." >&2; exit 2; }
 
-CADDY=caddy:2.10-alpine
+CADDY=caddy:2.11-alpine
 CURL=curlimages/curl:8.17.0
 PRODUCTION_SITE=raqam.test
 PRODUCTION_BACKEND=api.raqam.test
@@ -238,10 +238,11 @@ for host in "${hosts[@]}"; do
         check "$host: $method answers 405" is "$STATUS" 405
     done
     check "$host: … and names the allowed methods" is "$(header Allow)" "GET, HEAD, POST, OPTIONS"
-    # CONNECT names a host to tunnel to, not a page: refused before any route (421, or 405), never passed on.
+    # CONNECT names a host to tunnel to, not a page: refused before any route (421, or 405; 400 from Caddy 2.11's HTTP/2
+    # server, which turns away a CONNECT that names a path before Caddy sees it), never passed on.
     # shellcheck disable=SC2046
     cf "$host" /api/livez -X CONNECT $(creds "$host")
-    check "$host: CONNECT is refused and never passed on" eval '[ "$STATUS" = 421 ] || [ "$STATUS" = 405 ]'
+    check "$host: CONNECT is refused and never passed on" eval '[ "$STATUS" = 421 ] || [ "$STATUS" = 405 ] || [ "$STATUS" = 400 ]'
 done
 for method in GET HEAD POST OPTIONS; do
     flag=(-X "$method")
