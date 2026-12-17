@@ -15,6 +15,29 @@ SELECT pg_temp.expect_fail('redirects: source path without a leading slash refus
   $$INSERT INTO redirects (from_path, to_path) VALUES ('r10-a', '/r10-b')$$, 'redirects_from_path_check');
 SELECT pg_temp.expect_fail('redirects: target that is neither a path nor http(s) refused',
   $$INSERT INTO redirects (from_path, to_path) VALUES ('/r10-a', 'javascript:alert(1)')$$, 'redirects_to_path_check');
+-- A browser reads "/\host" and "/<TAB>/host" as "//host": another site. A target has no backslash and no control
+-- character anywhere, and a path never starts with two slashes.
+SELECT pg_temp.expect_fail('redirects: a target starting with two slashes refused',
+  $$INSERT INTO redirects (from_path, to_path) VALUES ('/r10-h1', '//evil.example')$$, 'redirects_to_path_check');
+SELECT pg_temp.expect_fail('redirects: a target starting with a slash and a backslash refused',
+  $$INSERT INTO redirects (from_path, to_path) VALUES ('/r10-h2', E'/\\evil.example')$$, 'redirects_to_path_check');
+SELECT pg_temp.expect_fail('redirects: a backslash later in a path refused',
+  $$INSERT INTO redirects (from_path, to_path) VALUES ('/r10-h3', E'/x\\y')$$, 'redirects_to_path_check');
+SELECT pg_temp.expect_fail('redirects: a backslash in a web address refused',
+  $$INSERT INTO redirects (from_path, to_path) VALUES ('/r10-h4', E'https://r10.example\\@evil.example')$$, 'redirects_to_path_check');
+SELECT pg_temp.expect_fail('redirects: a tab after the slash refused',
+  $$INSERT INTO redirects (from_path, to_path) VALUES ('/r10-h5', E'/\t/evil.example')$$, 'redirects_to_path_check');
+SELECT pg_temp.expect_fail('redirects: a line break in a target refused',
+  $$INSERT INTO redirects (from_path, to_path) VALUES ('/r10-h6', E'/\n/evil.example')$$, 'redirects_to_path_check');
+SELECT pg_temp.expect_fail('redirects: a control character (U+0001) refused',
+  $$INSERT INTO redirects (from_path, to_path) VALUES ('/r10-h7', E'/a\x01b')$$, 'redirects_to_path_check');
+SELECT pg_temp.expect_fail('redirects: DEL refused',
+  $$INSERT INTO redirects (from_path, to_path) VALUES ('/r10-h8', E'/a\x7fb')$$, 'redirects_to_path_check');
+SELECT pg_temp.expect_fail('redirects: a C1 control character (U+0085) refused',
+  $$INSERT INTO redirects (from_path, to_path) VALUES ('/r10-h9', E'/a\u0085b')$$, 'redirects_to_path_check');
+INSERT INTO redirects (from_path, to_path) VALUES ('/r10-arabic', '/news/1/عنوان-جديد?x=1#y'), ('/r10-web', 'https://r10.example/a');
+SELECT pg_temp.expect_eq('redirects: an Arabic path and a web address are still accepted',
+  (SELECT count(*)::text FROM redirects WHERE from_path IN ('/r10-arabic', '/r10-web')), '2');
 SELECT pg_temp.expect_fail('redirects: status code other than 301/302/410 refused',
   $$INSERT INTO redirects (from_path, to_path, status_code) VALUES ('/r10-a', '/r10-b', 307)$$, 'redirects_status_code_check');
 SELECT pg_temp.expect_fail('redirects: negative hit count refused',

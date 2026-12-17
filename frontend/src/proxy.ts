@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import { recall, remember, type Verdict } from "@/lib/address-memory";
+import { redirectTarget, sitePath } from "@/lib/redirect-target";
 
 /*
  * An article's status before its page streams. A streamed page has already answered 200 when it finds out that the
@@ -120,11 +121,13 @@ async function ask(id: string, slug: string | undefined): Promise<Verdict | null
   if (answer.status === 404 || answer.status === 410) return { kind: "missing" };
 
   // The post's address (percent-encoded), on the post and on the move from an old slug. The caller compares it with
-  // the address asked for.
-  const path = answer.headers.get("x-raqam-path");
-  const usable = !!path && path.startsWith("/") && !path.startsWith("//");
-  if ((answer.status === 200 || answer.status === 301) && usable) return { kind: "moved", to: path };
-  // A platform without the header: the post is there, and the page checks its prefix.
+  // the address asked for. Only a path of this site is followed (lib/redirect-target.ts).
+  const header = answer.headers.get("x-raqam-path");
+  const path = sitePath(header);
+  if ((answer.status === 200 || answer.status === 301) && path) return { kind: "moved", to: path };
+  // A post, or a move, whose address is no path of this site is never shown or followed: nothing is at this address.
+  if ((answer.status === 200 && header !== null) || answer.status === 301) return { kind: "missing" };
+  // A platform without the header: the post is there, and the page checks its prefix (and its address).
   if (answer.status === 200) return { kind: "page" };
 
   return null;
@@ -415,11 +418,10 @@ async function lookup(pathname: string): Promise<Verdict | null> {
   if (answer.status === 404 || answer.status === 410) return { kind: "missing" };
   if (answer.status !== 301 && answer.status !== 302) return null;
   const body = (await answer.json().catch(() => null)) as { to?: unknown } | null;
-  const to = typeof body?.to === "string" ? body.to : answer.headers.get("location");
-  // A path of this site, or a web address.
-  const usable = !!to && ((to.startsWith("/") && !to.startsWith("//")) || /^https?:\/\//.test(to));
+  // A path of this site, or a web address (lib/redirect-target.ts): anything else is not followed.
+  const to = redirectTarget(typeof body?.to === "string" ? body.to : answer.headers.get("location"));
 
-  return usable ? { kind: "moved", to: to!, status: answer.status } : null;
+  return to ? { kind: "moved", to, status: answer.status } : null;
 }
 
 /** An address with nothing at it: a known move (redirect), or the not-found page. The answer is kept like the others. */

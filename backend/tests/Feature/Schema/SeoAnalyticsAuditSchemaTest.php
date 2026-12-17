@@ -41,6 +41,23 @@ describe('redirects and search', function () {
             ->toThrow(QueryException::class, '"redirects_check1"');
     });
 
+    test('a redirect never sends a visitor to another host by a backslash, a control character or two slashes', function (string $to) {
+        expect(rejected(fn () => DB::table('redirects')->insert(['from_path' => '/old', 'to_path' => $to])))
+            ->toThrow(QueryException::class, '"redirects_to_path_check"');
+    })->with([
+        'two slashes' => ['//evil.example'],
+        'slash and backslash' => ['/\\evil.example'],
+        'backslash later' => ['/x\\y'],
+        'backslash in a web address' => ['https://a.example\\@evil.example'],
+        'tab' => ["/\t/evil.example"],
+        'line break' => ["/\n/evil.example"],
+        'carriage return' => ["/\r/evil.example"],
+        'U+0001' => ["/a\x01b"],
+        'DEL' => ["/a\x7fb"],
+        'C1 U+0085' => ["/a\u{85}b"],
+        'no host' => ['http://'],
+    ]);
+
     test('a redirect starts from a site path', function () {
         expect(rejected(fn () => DB::table('redirects')->insert(['from_path' => 'https://other.site/x', 'to_path' => '/new'])))
             ->toThrow(QueryException::class, '"redirects_from_path_check"');
