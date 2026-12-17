@@ -111,12 +111,16 @@ export async function listMetadata(kind: ListKind, rawSlug: string, rawPage?: st
   };
 }
 
-/** The list's structured data: a CollectionPage of its items, or a ProfilePage of a Person for a writer or a guest. */
+/**
+ * The list's structured data: a CollectionPage of its items, or a ProfilePage of a Person for a writer or a guest. A
+ * ProfilePage's parts must be creative works, so there the list of items is a node of its own beside the page.
+ */
 function structuredData(kind: ListKind, entity: ListEntity, list: ListPage, page: number, crumbs: Crumb[]) {
   const base = serverEnv().siteUrl.origin;
   const url = `${base}${encodeURI(listPath(kind, entity.slug, page))}`;
   const items = {
     "@type": "ItemList",
+    "@id": `${url}#items`,
     itemListOrder: "https://schema.org/ItemListOrderDescending",
     numberOfItems: list.total,
     itemListElement: list.items.map((p, i) => ({ "@type": "ListItem", position: (page - 1) * 12 + i + 1, url: `${base}${encodeURI(p.path)}`, name: p.title })),
@@ -136,14 +140,14 @@ function structuredData(kind: ListKind, entity: ListEntity, list: ListPage, page
         }
       : null;
   const page_ = person
-    ? { "@type": "ProfilePage", "@id": url, url, name: titleOf(kind, entity, page), inLanguage: "ar", mainEntity: { "@id": person["@id"] }, hasPart: items }
+    ? { "@type": "ProfilePage", "@id": url, url, name: titleOf(kind, entity, page), inLanguage: "ar", mainEntity: { "@id": person["@id"] } }
     : { "@type": "CollectionPage", "@id": url, url, name: titleOf(kind, entity, page), inLanguage: "ar", isPartOf: { "@id": `${base}/#website` }, mainEntity: items };
   const breadcrumb = {
     "@type": "BreadcrumbList",
     itemListElement: crumbs.map((c, i) => ({ "@type": "ListItem", position: i + 1, name: c.name, item: `${base}${encodeURI(c.path)}` })),
   };
 
-  return { "@context": "https://schema.org", "@graph": [page_, ...(person ? [person] : []), breadcrumb] };
+  return { "@context": "https://schema.org", "@graph": [page_, ...(person ? [person, items] : []), breadcrumb] };
 }
 
 /**
