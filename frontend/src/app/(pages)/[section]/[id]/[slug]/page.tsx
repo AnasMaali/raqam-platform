@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, permanentRedirect } from "next/navigation";
-import { connection } from "next/server";
 
 import { AdSlot } from "@/components/ads/AdSlot";
 import {
@@ -39,6 +38,13 @@ import type { PostDetail, Section } from "@/lib/types";
  * already have answered 200.
  */
 export const instant = false;
+
+/**
+ * Rendered whole, never as a shell that streams the rest: a post no visit has rendered yet waits for its complete page,
+ * which is kept and answered with the same lifetime as every later visit (s-maxage), so Cloudflare keeps it from its
+ * first visit. A shell answers "no-store" (QA-12).
+ */
+export const ensureStatic = "navigation";
 
 /** A few of the newest posts are built ahead; any other renders on its first visit and is kept. */
 export async function generateStaticParams() {
@@ -120,17 +126,9 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
 
 export default async function ArticlePage({ params }: { params: Params }) {
   const { answer, requested } = await load(params);
-  if (answer.status === "unavailable") {
-    // Rendered for this request only, so a passing failure is never kept as the article's page.
-    await connection();
-
-    return (
-      <div className="mx-auto max-w-page px-4 py-16 sm:px-6 lg:px-8">
-        <h1 className="text-title font-bold">تعذّر تحميل المادة الآن</h1>
-        <p className="mt-4 max-w-text text-lead text-muted">حدّث الصفحة بعد قليل.</p>
-      </div>
-    );
-  }
+  // The site's error page (app/error.tsx), with status 500: a passing failure is never kept as the article's page, by
+  // this server or by Cloudflare, and a page kept earlier is served until the platform answers again.
+  if (answer.status === "unavailable") throw new Error("The platform did not answer for this post.");
   if (answer.status === "gone") notFound();
   if (answer.status === "moved") permanentRedirect(encodeURI(answer.path));
   const { post } = answer;

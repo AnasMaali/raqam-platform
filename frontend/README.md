@@ -279,6 +279,14 @@ passes the 255-byte limit of a file name, so those pages were never kept. The we
 After a restart the cache is empty, and each page renders on its first visit. One server only: a second instance
 would need a shared store.
 
+Every kept page says how long a shared cache (Cloudflare) may keep it, `Cache-Control: s-maxage=…, stale-while-revalidate=…`,
+and the article, `/news` and `/news/page/{n}` say it from their first visit too: they are rendered whole on a miss
+(`ensureStatic = "navigation"`), not as a shell that streams the rest, which would answer `no-store`. `/news` reads no
+query (it has no filters). An article the platform could not give is the site's error page, status 500 and `no-store`:
+never kept. The sections with filters (`/podcast`, `/video`, `/success-stories`, `/made-in-nablus`, `/initiatives`)
+read their query and stay `no-store`; a list (a category, a tag, a writer) answers `no-store` on the visit that first
+renders it, and `s-maxage` after (`tests/e2e/cdn-cache.spec.ts`).
+
 ## Browser tests
 
 The tests read a fake API (`tests/fake-api/`, made-up demo content captured by `capture.mjs`), never a real platform.
