@@ -136,6 +136,32 @@ SELECT pg_temp.expect_fail('menu_items: a link that is its own parent refused',
   $$UPDATE menu_items SET parent_id = id WHERE label_ar = 'r10 رابط'$$, 'menu_items_check1');
 SELECT pg_temp.expect_fail('menu_items: url that is neither a path nor http(s) refused',
   $$UPDATE menu_items SET url = 'javascript:alert(1)' WHERE label_ar = 'r10 رابط'$$, 'menu_items_url_check');
+-- A browser reads "/\host" and "/<TAB>/host" as "//host": another site. As redirects.to_path: no backslash and no
+-- control character anywhere, and a path never starts with two slashes.
+SELECT pg_temp.expect_fail('menu_items: a link starting with two slashes refused',
+  $$UPDATE menu_items SET url = '//evil.example' WHERE label_ar = 'r10 رابط'$$, 'menu_items_url_check');
+SELECT pg_temp.expect_fail('menu_items: a link starting with a slash and a backslash refused',
+  $$UPDATE menu_items SET url = E'/\\evil.example' WHERE label_ar = 'r10 رابط'$$, 'menu_items_url_check');
+SELECT pg_temp.expect_fail('menu_items: a link with a backslash later in a path refused',
+  $$UPDATE menu_items SET url = E'/x\\y' WHERE label_ar = 'r10 رابط'$$, 'menu_items_url_check');
+SELECT pg_temp.expect_fail('menu_items: a link with a backslash in a web address refused',
+  $$UPDATE menu_items SET url = E'https://r10.example\\@evil.example' WHERE label_ar = 'r10 رابط'$$, 'menu_items_url_check');
+SELECT pg_temp.expect_fail('menu_items: a link with a tab after the slash refused',
+  $$UPDATE menu_items SET url = E'/\t/evil.example' WHERE label_ar = 'r10 رابط'$$, 'menu_items_url_check');
+SELECT pg_temp.expect_fail('menu_items: a link with a line break refused',
+  $$UPDATE menu_items SET url = E'/\n/evil.example' WHERE label_ar = 'r10 رابط'$$, 'menu_items_url_check');
+SELECT pg_temp.expect_fail('menu_items: a link with a control character (U+0001) refused',
+  $$UPDATE menu_items SET url = E'/a\x01b' WHERE label_ar = 'r10 رابط'$$, 'menu_items_url_check');
+SELECT pg_temp.expect_fail('menu_items: a link with DEL refused',
+  $$UPDATE menu_items SET url = E'/a\x7fb' WHERE label_ar = 'r10 رابط'$$, 'menu_items_url_check');
+SELECT pg_temp.expect_fail('menu_items: a link with a C1 control character (U+0085) refused',
+  $$UPDATE menu_items SET url = E'/a\u0085b' WHERE label_ar = 'r10 رابط'$$, 'menu_items_url_check');
+UPDATE menu_items SET url = '/category/طاقة?x=1#y' WHERE label_ar = 'r10 رابط';
+SELECT pg_temp.expect_eq('menu_items: an Arabic path is still accepted',
+  (SELECT url FROM menu_items WHERE label_ar = 'r10 رابط'), '/category/طاقة?x=1#y');
+UPDATE menu_items SET url = 'https://r10.example/a' WHERE label_ar = 'r10 رابط';
+SELECT pg_temp.expect_eq('menu_items: a web address is still accepted',
+  (SELECT url FROM menu_items WHERE label_ar = 'r10 رابط'), 'https://r10.example/a');
 
 -- ---------------------------------------------------------------- home blocks
 INSERT INTO home_blocks (block_type, item_limit, sort_order) VALUES ('latest', 6, 91001);

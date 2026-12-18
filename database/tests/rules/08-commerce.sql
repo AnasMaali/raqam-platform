@@ -73,6 +73,42 @@ SELECT pg_temp.expect_fail('house_ads: target is a site path or an http(s) addre
 SELECT pg_temp.expect_fail('house_ads: a javascript: target is refused',
   $$INSERT INTO house_ads (placement_code, desktop_media_id, target_path)
     SELECT 'between_sections', id, 'javascript:alert(1)' FROM media_assets WHERE path = 'r08/ad-desktop.jpg'$$, 'house_ads_target_path_check');
+-- A browser reads "/\host" and "/<TAB>/host" as "//host": another site. As redirects.to_path: no backslash and no
+-- control character anywhere, and a path never starts with two slashes.
+SELECT pg_temp.expect_fail('house_ads: a target starting with two slashes refused',
+  $$INSERT INTO house_ads (placement_code, desktop_media_id, target_path)
+    SELECT 'between_sections', id, '//evil.example' FROM media_assets WHERE path = 'r08/ad-desktop.jpg'$$, 'house_ads_target_path_check');
+SELECT pg_temp.expect_fail('house_ads: a target starting with a slash and a backslash refused',
+  $$INSERT INTO house_ads (placement_code, desktop_media_id, target_path)
+    SELECT 'between_sections', id, E'/\\evil.example' FROM media_assets WHERE path = 'r08/ad-desktop.jpg'$$, 'house_ads_target_path_check');
+SELECT pg_temp.expect_fail('house_ads: a target with a backslash later in a path refused',
+  $$INSERT INTO house_ads (placement_code, desktop_media_id, target_path)
+    SELECT 'between_sections', id, E'/x\\y' FROM media_assets WHERE path = 'r08/ad-desktop.jpg'$$, 'house_ads_target_path_check');
+SELECT pg_temp.expect_fail('house_ads: a target with a backslash in a web address refused',
+  $$INSERT INTO house_ads (placement_code, desktop_media_id, target_path)
+    SELECT 'between_sections', id, E'https://r10.example\\@evil.example' FROM media_assets WHERE path = 'r08/ad-desktop.jpg'$$, 'house_ads_target_path_check');
+SELECT pg_temp.expect_fail('house_ads: a target with a tab after the slash refused',
+  $$INSERT INTO house_ads (placement_code, desktop_media_id, target_path)
+    SELECT 'between_sections', id, E'/\t/evil.example' FROM media_assets WHERE path = 'r08/ad-desktop.jpg'$$, 'house_ads_target_path_check');
+SELECT pg_temp.expect_fail('house_ads: a target with a line break refused',
+  $$INSERT INTO house_ads (placement_code, desktop_media_id, target_path)
+    SELECT 'between_sections', id, E'/\n/evil.example' FROM media_assets WHERE path = 'r08/ad-desktop.jpg'$$, 'house_ads_target_path_check');
+SELECT pg_temp.expect_fail('house_ads: a target with a control character (U+0001) refused',
+  $$INSERT INTO house_ads (placement_code, desktop_media_id, target_path)
+    SELECT 'between_sections', id, E'/a\x01b' FROM media_assets WHERE path = 'r08/ad-desktop.jpg'$$, 'house_ads_target_path_check');
+SELECT pg_temp.expect_fail('house_ads: a target with DEL refused',
+  $$INSERT INTO house_ads (placement_code, desktop_media_id, target_path)
+    SELECT 'between_sections', id, E'/a\x7fb' FROM media_assets WHERE path = 'r08/ad-desktop.jpg'$$, 'house_ads_target_path_check');
+SELECT pg_temp.expect_fail('house_ads: a target with a C1 control character (U+0085) refused',
+  $$INSERT INTO house_ads (placement_code, desktop_media_id, target_path)
+    SELECT 'between_sections', id, E'/a\u0085b' FROM media_assets WHERE path = 'r08/ad-desktop.jpg'$$, 'house_ads_target_path_check');
+INSERT INTO house_ads (placement_code, desktop_media_id, target_path)
+SELECT 'between_sections', id, '/advertise?x=1#y' FROM media_assets WHERE path = 'r08/ad-desktop.jpg'
+ON CONFLICT (placement_code) DO UPDATE SET target_path = EXCLUDED.target_path;
+UPDATE house_ads SET target_path = '/خدمات' WHERE placement_code = 'between_sections';
+UPDATE house_ads SET target_path = 'https://r08.example/a' WHERE placement_code = 'between_sections';
+SELECT pg_temp.expect_eq('house_ads: a path with a query, an Arabic path and a web address are still accepted',
+  (SELECT target_path FROM house_ads WHERE placement_code = 'between_sections'), 'https://r08.example/a');
 
 -- ---------------------------------------------------------------- services
 INSERT INTO services (group_id, name_ar, slug, summary, price_mode, price_amount, currency_code)

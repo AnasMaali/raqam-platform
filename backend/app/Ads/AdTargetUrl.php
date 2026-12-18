@@ -20,7 +20,8 @@ final class AdTargetUrl
         if (strlen($url) > self::MAX) {
             return 'الرابط أطول من المسموح (2048 حرفاً).';
         }
-        if (preg_match('/[\x00-\x20\x7F]|\\\\/', $url)) {
+        // Control characters of both sets (C0, DEL and C1: a browser drops some of them), spaces and a backslash.
+        if (preg_match('/[\x00-\x20\x7F]|\p{Cc}|\\\\/u', $url) !== 0) {
             return 'الرابط فيه فراغات أو رموز غير مسموحة.';
         }
         if (! preg_match('~^https://~i', $url)) {

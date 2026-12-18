@@ -249,6 +249,12 @@ deploy/build.sh production site
 - **The site token** goes into the site's build as a BuildKit secret, for the one step that builds. It is never in a
   layer. Before anything leaves that step, every file of the build is searched for it, and then the whole image is
   searched again (`scan-image.sh`).
+- **The site's secrets are checked first** (`deploy/check-site-secrets.sh`), before staging pauses or the builder
+  starts. The running API is asked from the build network without the token and with it: the token must get the
+  site's request limit (3000 a minute), not a visitor's (120). A wrong token would build a site that works until
+  visitors come, all of its pages then sharing one visitor's limit. `SITE_WEBHOOK_SECRET` must be the same in
+  `site.env` and `backend.env`, or the site refuses every publish webhook. Neither value is printed or put on a command
+  line. Its own checks: `deploy/test-site-secrets.sh` (CI, in the edge workflow).
 - Each build prints its time and the builder's peak memory. Measured figures are in
   [deployment-requirements.md](deployment-requirements.md#building-the-images).
 

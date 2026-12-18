@@ -228,7 +228,9 @@ CREATE TABLE menu_items (
   page_id        integer     REFERENCES pages (id) ON DELETE CASCADE,
   category_id    integer     REFERENCES categories (id) ON DELETE CASCADE,
   section_id     smallint    REFERENCES sections (id) ON DELETE CASCADE,
-  url            varchar(500) CHECK (url ~ '^(/|https?://)'),
+  -- A path of the site or a web address, as redirects.to_path: a browser reads "/\host" and "/<TAB>/host" as "//host"
+  -- (another site), so no backslash and no control character anywhere, and a path never starts with two slashes.
+  url            varchar(500) CHECK (url ~ '^(/([^/\\]|$)|https?://[^/\\])' AND url !~ '[\x01-\x1f\x7f-\x9f\\]'),
   opens_new_tab  boolean     NOT NULL DEFAULT false,
   sort_order     integer     NOT NULL DEFAULT 0,
   is_active      boolean     NOT NULL DEFAULT true,

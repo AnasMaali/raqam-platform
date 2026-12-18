@@ -33,7 +33,11 @@ for (const kind of ["category", "tag", "author", "guest"]) {
     const graph = await graphOf(page);
     const person = graph.find((n) => n["@type"] === "Person");
     if (kind === "author" || kind === "guest") {
-      expect(graph.find((n) => n["@type"] === "ProfilePage")).toMatchObject({ mainEntity: { "@id": person!["@id"] } });
+      const profile = graph.find((n) => n["@type"] === "ProfilePage")!;
+      expect(profile).toMatchObject({ mainEntity: { "@id": person!["@id"] } });
+      // hasPart takes creative works (schema.org): the list of the person's items is a node of its own, not a part.
+      expect(profile.hasPart).toBeUndefined();
+      expect(graph.find((n) => n["@type"] === "ItemList")).toMatchObject({ numberOfItems: list.total });
       expect(person).toMatchObject({ name: list.name, url: `${site}${path(kind, list.slug)}` });
       if (list.job_title) expect(person!.jobTitle).toBe(list.job_title);
     } else {

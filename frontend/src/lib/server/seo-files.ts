@@ -2,6 +2,7 @@ import "server-only";
 
 import { cacheLife, cacheTag } from "next/cache";
 
+import type { SitemapIndexAnswer } from "@/lib/sitemap-index";
 import type { Post } from "@/lib/types";
 
 import { ApiError, apiGet } from "./api";
@@ -24,7 +25,6 @@ export const servedHere = (path: string) => !notYetBuilt.some((prefix) => path =
 
 export type Robots = { groups: { purpose: "search" | "answer" | "training"; agents: string[]; allow: boolean }[]; disallow: string[]; sitemaps: string[] };
 export type Llms = { name: string; summary: string | null; groups: { title: string; links: { title: string; path: string; description: string | null }[] }[]; feed: string | null; sitemap: string | null };
-export type SitemapIndex = { type: "pages" | "posts" | "news" | "videos"; path: string; updated_at: string | null }[];
 export type SitemapUrl = { path: string; updated_at: string | null };
 export type NewsUrl = { path: string; title: string; published_at: string; keywords: string[] };
 export type VideoUrl = {
@@ -52,7 +52,7 @@ export async function getLlms(): Promise<Llms> {
   return cached<Llms>("/llms");
 }
 
-export async function getSitemapIndex(): Promise<{ data: SitemapIndex; meta: { posts_total: number; posts_per_page: number } }> {
+export async function getSitemapIndex(): Promise<SitemapIndexAnswer> {
   "use cache";
   cacheLife("hours");
   cacheTag(tags.posts, tags.pages, tags.everything);

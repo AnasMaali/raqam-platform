@@ -129,6 +129,19 @@ test('addresses must stay on the site or be a web address, never script or proto
     ['data:text/html,x', false], ['ftp://x.com', false], ['about', false], ['https://', false], ['/a b', false],
 ]);
 
+test('a link that menu_items_url_check refuses is refused by the form first, on its own field, with its message', function (string $url) {
+    try {
+        $this->store->save('footer_main', [menuLink('أ', 'url', ['url' => $url])]);
+        $this->fail('saved: '.json_encode($url));
+    } catch (ValidationException $e) {
+        // Not the database's fallback ("menu": a CHECK nobody predicted), but the link's own field.
+        expect(array_keys($e->errors()))->toBe(['0.url']);
+    }
+})->with([
+    'tab after the slash' => ["/\t/evil.example"], 'U+0001' => ["/a\u{1}b"], 'DEL' => ["/a\u{7F}b"], 'U+0085' => ["/a\u{85}b"],
+    'U+009B in a web address' => ["https://a.example/\u{9B}"], 'backslash in a web address' => ['https://a.example\\b'],
+]);
+
 test('a wrong link in the middle stops the whole save: nothing is half saved', function () {
     $this->store->save('header', [menuLink('قديم', 'url', ['url' => '/old'])]);
 

@@ -177,6 +177,29 @@ describe('navigation and home', function () {
             ->toThrow(QueryException::class, '"menu_items_url_check"');
     });
 
+    test('a menu link never sends a visitor to another host by a backslash, a control character or two slashes', function (string $url) {
+        expect(rejected(fn () => DB::table('menu_items')->insert(['menu_id' => headerMenu(), 'label_ar' => 'x', 'url' => $url])))
+            ->toThrow(QueryException::class, '"menu_items_url_check"');
+    })->with([
+        'two slashes' => ['//evil.example'],
+        'slash and backslash' => ['/\\evil.example'],
+        'backslash later' => ['/x\\y'],
+        'backslash in a web address' => ['https://a.example\\@evil.example'],
+        'tab' => ["/\t/evil.example"],
+        'line break' => ["/\n/evil.example"],
+        'carriage return' => ["/\r/evil.example"],
+        'U+0001' => ["/a\x01b"],
+        'DEL' => ["/a\x7fb"],
+        'C1 U+0085' => ["/a\u{85}b"],
+        'no host' => ['http://'],
+    ]);
+
+    test('a menu link may be an Arabic path with a query, or a web address', function (string $url) {
+        DB::table('menu_items')->insert(['menu_id' => headerMenu(), 'label_ar' => 'x', 'url' => $url]);
+
+        expect(DB::table('menu_items')->where('url', $url)->exists())->toBeTrue();
+    })->with(['/category/طاقة?x=1#y', 'https://a.example/b', '/']);
+
     test('a category block names its category', function () {
         expect(rejected(fn () => DB::table('home_blocks')->insert(['block_type' => 'category', 'sort_order' => 1])))
             ->toThrow(QueryException::class, '"home_blocks_check"');

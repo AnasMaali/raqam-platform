@@ -68,15 +68,16 @@ test.describe("addresses", () => {
     for (const path of [`/news/${(run % 900_000_000) + 100_000}/x`, "/news/900410/x", `/news/abc${run}/x`, "/news/0/x", "/news/300/x/y"]) {
       expect((await request.get(path, { maxRedirects: 0 })).status(), path).toBe(404);
     }
-    await page.goto("/news/12345/x");
-    await expect(page.getByRole("heading", { level: 1, name: "الصفحة غير موجودة" })).toBeVisible();
-    // Under no known section, the shared route itself says not found, and keeps it out of search engines.
-    await page.goto(`/unknown-section/300/x${run}`);
-    await expect(page.getByRole("heading", { level: 1, name: "الصفحة غير موجودة" })).toBeVisible();
-    // Next.js may add its own tag beside the page's: every one says noindex.
-    const robots = await page.locator("meta[name='robots']").evaluateAll((tags) => tags.map((t) => t.getAttribute("content")));
-    expect(robots.length).toBeGreaterThan(0);
-    for (const content of robots) expect(content).toMatch(/noindex/);
+    // From the post route's own check, from under no known section (the shared route itself says not found), from an
+    // address the site has no route for, and each again once it is in the page cache: one robots tag, noindex.
+    for (const path of ["/news/12345/x", `/unknown-section/300/x${run}`, `/no-such-page-${run}`]) {
+      for (const visit of ["first", "cached"]) {
+        await page.goto(path);
+        await expect(page.getByRole("heading", { level: 1, name: "الصفحة غير موجودة" }), `${path} ${visit}`).toBeVisible();
+        await expect(page.locator("meta[name='robots']"), `${path} ${visit}`).toHaveCount(1);
+        await expect(page.locator("meta[name='robots']"), `${path} ${visit}`).toHaveAttribute("content", /noindex/);
+      }
+    }
   });
 });
 
