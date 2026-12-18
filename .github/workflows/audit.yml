@@ -1,20 +1,50 @@
 name: Dependency audit
 
-# Known vulnerabilities in every package, once a month even when nothing is pushed (24.13: automatic check + monthly
-# update). A failed run shows on the repository's Actions page and e-mails the owner.
+# Every known advisory in every package, the development tools included and whatever its severity, once a week even
+# when nothing is pushed (24.13: automatic check + monthly update). The pull requests' own audits fail only on High and
+# Critical (.github/scripts/audit.sh); this run lists everything in one issue, labelled dependency-audit: opened the
+# first time something is found, updated (with a comment when the list changed, so the owner is told) on every later
+# run, and closed when nothing is left. The run itself fails only when an audit gives no readable answer, when the
+# issue cannot be written, or when the gate's own checks fail. A change to the gate itself runs its checks (job "gate").
 on:
   schedule:
-    - cron: "17 6 1 * *"
+    - cron: "17 6 * * 1"
+  push:
+    branches: [main, "feature/**", "fix/**"]
+    paths:
+      - ".github/scripts/audit*"
+      - ".github/scripts/test-audit.sh"
+      - ".github/workflows/audit.yml"
+  pull_request:
+    paths:
+      - ".github/scripts/audit*"
+      - ".github/scripts/test-audit.sh"
+      - ".github/workflows/audit.yml"
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Write the list to this run's summary only, without touching the issue"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+concurrency:
+  group: dependency-audit-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   audit:
-    name: composer audit + npm audit
+    name: Every audit, every severity
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+    env:
+      AUDIT_GATE: "off"
     steps:
       - uses: actions/checkout@v7
 
@@ -25,31 +55,56 @@ jobs:
           tools: composer:v2
           coverage: none
 
-      - name: PHP packages
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Where the list goes
+        run: echo "AUDIT_REPORT_FILE=$RUNNER_TEMP/audit-report.md" >> "$GITHUB_ENV"
+
+      # The lock files are read as they are: nothing is installed.
+      - name: PHP packages, development ones included
         working-directory: backend
-        run: composer audit --no-interaction --locked --abandoned=report
+        run: ../.github/scripts/audit.sh composer "PHP packages (composer.lock, development included)" --locked
+
+      - name: Website packages, development tools included
+        working-directory: frontend
+        run: ../.github/scripts/audit.sh npm "Website packages (frontend, development included)" --package-lock-only
+
+      - name: Panel theme packages, development tools included
+        working-directory: backend
+        run: ../.github/scripts/audit.sh npm "Panel theme packages (backend, development included)" --package-lock-only
+
+      - name: Browser-test packages
+        working-directory: e2e
+        run: ../.github/scripts/audit.sh npm "Browser-test packages (e2e)" --package-lock-only
+
+      - name: The issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run && 'yes' || 'no' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: .github/scripts/audit-issue.sh
+
+  # The gate the pull requests use (.github/scripts/audit.sh), checked against the advisory databases as they are this
+  # week: a change in how a tool reports would show here before it lets a High advisory through.
+  gate:
+    name: The audit gate's own checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up PHP 8.4
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.4"
+          tools: composer:v2
+          coverage: none
 
       - uses: actions/setup-node@v7
         with:
           node-version: 24
 
-      # What reaches the visitor fails the run on any known vulnerability.
-      - name: Website packages
-        working-directory: frontend
-        run: npm audit --omit=dev --audit-level=low
-
-      - name: Panel theme packages
-        working-directory: backend
-        run: npm audit --omit=dev --audit-level=low
-
-      # Development tools (the website's and the browser tests') are listed but do not fail the run: their fixes
-      # often wait for the tool's own release, and forcing a newer version under a tool can break it without a sign.
-      - name: Website development tools (report only)
-        working-directory: frontend
-        continue-on-error: true
-        run: npm audit --audit-level=low
-
-      - name: Browser-test packages (report only)
-        working-directory: e2e
-        continue-on-error: true
-        run: npm audit --audit-level=low
+      - name: Low and Medium listed, High and Critical failing, no answer failing
+        run: .github/scripts/test-audit.sh

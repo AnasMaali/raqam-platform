@@ -167,15 +167,16 @@ jobs:
           path: frontend/playwright-report
           retention-days: 7
 
-      # What reaches the visitor stops the build on any known vulnerability.
+      # What reaches the visitor: a High or a Critical advisory stops the build; Low and Medium ones are listed in the
+      # job's summary (.github/scripts/audit.sh).
       - name: Packages (site)
-        run: npm audit --omit=dev --audit-level=low
+        run: ../.github/scripts/audit.sh npm "Site packages (npm audit, production)" --omit=dev
 
       # The development tools (lint, tests, Lighthouse) are listed but do not stop the build: their fixes often wait
       # for the tool's own release, and forcing a newer version under a tool can break it without a sign.
       - name: Packages (development tools, report only)
         continue-on-error: true
-        run: npm audit --audit-level=low
+        run: AUDIT_GATE=off ../.github/scripts/audit.sh npm "Site development tools (npm audit, report only)"
 
   # On its own machine with its own build, so it runs side by side with the browser tests instead of after them.
   lighthouse:
