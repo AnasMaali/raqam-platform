@@ -18,8 +18,15 @@ final class ProductionChecks
         'optimize', 'optimize:clear', 'key:generate', 'storage:link', 'filament:assets', 'about', 'list', 'help', 'env',
     ];
 
+    /**
+     * Secrets only web requests use: sign-in codes, the site's token, Turnstile, the health page, Brevo's webhook. The
+     * worker, the scheduler and the deploy's migrations run without them (deploy/compose.yaml), so they are required only
+     * where requests are served; a value that is set is still checked everywhere.
+     */
+    public const REQUEST_ONLY = ['ADMIN_CODE_KEY', 'API_SITE_TOKEN', 'HEALTH_TOKEN', 'TURNSTILE_SECRET_KEY', 'TURNSTILE_PANEL_SECRET', 'BREVO_WEBHOOK_TOKEN'];
+
     /** @return list<string> */
-    public static function failures(): array
+    public static function failures(bool $servesRequests = true): array
     {
         $failures = [];
 
@@ -71,7 +78,8 @@ final class ProductionChecks
             if (! ctype_digit((string) config('raqam.newsletter.brevo.list_id'))) {
                 $failures[] = 'BREVO_LIST_ID must be the number of the Brevo list.';
             }
-            if (strlen((string) config('raqam.newsletter.brevo.webhook_token')) < 32) {
+            $token = (string) config('raqam.newsletter.brevo.webhook_token');
+            if (($servesRequests || $token !== '') && strlen($token) < 32) {
                 $failures[] = 'BREVO_WEBHOOK_TOKEN must be set (at least 32 characters).';
             }
         }
@@ -108,7 +116,7 @@ final class ProductionChecks
         // admins are then alerted every day (auth:panel-turnstile), so it is not refused here.
         if (! Turnstile::panelSwitchedOff()) {
             foreach (['TURNSTILE_PANEL_SITE_KEY' => 'site_key', 'TURNSTILE_PANEL_SECRET' => 'secret', 'TURNSTILE_PANEL_HOSTNAMES' => 'hostnames'] as $name => $key) {
-                if (blank(config("raqam.turnstile.panel.{$key}"))) {
+                if (blank(config("raqam.turnstile.panel.{$key}")) && ($servesRequests || ! in_array($name, self::REQUEST_ONLY, true))) {
                     $failures[] = "{$name} is not set (or set TURNSTILE_PANEL_OFF=1 on purpose).";
                 }
             }
@@ -148,7 +156,7 @@ final class ProductionChecks
             // Without it nobody outside can read `/up`: the platform would stop unseen.
             'HEALTH_TOKEN' => 'raqam.health.token',
         ] as $name => $setting) {
-            if (blank(config($setting))) {
+            if (blank(config($setting)) && ($servesRequests || ! in_array($name, self::REQUEST_ONLY, true))) {
                 $failures[] = "{$name} is not set.";
             }
         }
@@ -165,14 +173,17 @@ final class ProductionChecks
         return $failures;
     }
 
-    public static function enforce(): void
+    public static function enforce(bool $servesRequests = true): void
     {
-        if ($failures = self::failures()) {
+        if ($failures = self::failures($servesRequests)) {
             throw new RuntimeException("Refusing to start in production:\n - ".implode("\n - ", $failures));
         }
     }
 
-    /** Web requests, queue workers and the scheduler are checked; build-time console commands are not. */
+    /**
+     * Web requests, queue workers and the scheduler are checked; build-time console commands are not. A console command
+     * (a worker, the scheduler, raqam:install) serves no request: the secrets only requests use are not asked of it.
+     */
     public static function appliesTo(bool $console, ?string $command): bool
     {
         return ! $console || ! in_array($command, self::BUILD_COMMANDS, true);

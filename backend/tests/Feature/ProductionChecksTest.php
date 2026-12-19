@@ -122,3 +122,72 @@ test('production refuses an APP_URL that is not https', function () {
     productionConfig();
     expect(ProductionChecks::failures())->toBe([]);
 });
+
+// ---- the secrets only web requests use (QA-11, finding 19) --------------------------------------------------------------
+
+const REQUEST_ONLY_SECRETS = [
+    'ADMIN_CODE_KEY' => 'raqam.auth.code_key',
+    'API_SITE_TOKEN' => 'raqam.api.site_token',
+    'HEALTH_TOKEN' => 'raqam.health.token',
+    'TURNSTILE_SECRET_KEY' => 'raqam.turnstile.secret',
+    'TURNSTILE_PANEL_SECRET' => 'raqam.turnstile.panel.secret',
+    'BREVO_WEBHOOK_TOKEN' => 'raqam.newsletter.brevo.webhook_token',
+];
+
+/** A complete configuration with Brevo on (so its webhook token is asked for), less the secrets only requests use. */
+function withoutRequestOnlySecrets(array $overrides = []): void
+{
+    productionConfig(['raqam.newsletter.brevo.key' => 'a-brevo-key', 'raqam.newsletter.brevo.list_id' => '7',
+        'raqam.newsletter.brevo.webhook_token' => str_repeat('w', 32)]);
+    config(array_merge(array_fill_keys(array_values(REQUEST_ONLY_SECRETS), ''), $overrides));
+}
+
+/** Runs $test as if the application served web requests (not the console), and puts the console back after. */
+function asWebServer(Closure $test): void
+{
+    $set = fn (bool $console) => (fn () => $this->isRunningInConsole = $console)->call(app());
+    $set(false);
+    try {
+        $test();
+    } finally {
+        $set(true);
+    }
+}
+
+test('the worker, the scheduler and the migrations start without the secrets only web requests use', function () {
+    withoutRequestOnlySecrets();
+
+    expect(ProductionChecks::failures(servesRequests: false))->toBe([]);
+    ProductionChecks::enforce(servesRequests: false);
+
+    $this->app['env'] = 'production';
+    (new AppServiceProvider($this->app))->boot();   // the console: a worker, the scheduler, raqam:install
+});
+
+test('serving web requests still needs every one of them', function () {
+    withoutRequestOnlySecrets();
+
+    $failures = implode("\n", ProductionChecks::failures());
+    foreach (array_keys(REQUEST_ONLY_SECRETS) as $name) {
+        expect($failures)->toContain($name);
+    }
+
+    $this->app['env'] = 'production';
+    asWebServer(fn () => expect(fn () => (new AppServiceProvider($this->app))->boot())->toThrow(RuntimeException::class, 'ADMIN_CODE_KEY'));
+});
+
+test('everything else is still checked where no request is served', function (array $spoil, string $mentions) {
+    withoutRequestOnlySecrets($spoil);
+
+    expect(implode("\n", ProductionChecks::failures(servesRequests: false)))->toContain($mentions);
+})->with([
+    'no APP_KEY' => [['app.key' => ''], 'APP_KEY'],
+    'no TRACKING_HASH_KEY (audit rows hash addresses in jobs too)' => [['raqam.tracking_key' => ''], 'TRACKING_HASH_KEY'],
+    'no ADMIN_PATH (mail links to the panel)' => [['raqam.admin_path' => ''], 'ADMIN_PATH'],
+    'no search key' => [['raqam.search.key' => ''], 'MEILISEARCH_KEY'],
+    'mail to the log' => [['mail.default' => 'log'], 'MAIL_MAILER'],
+    'debug on' => [['app.debug' => true], 'APP_DEBUG'],
+    'a short site token, when one is set' => [['raqam.api.site_token' => 'short'], 'API_SITE_TOKEN must be at least 32'],
+    'a Turnstile test key, when one is set' => [['raqam.turnstile.secret' => '1x0000000000000000000000000000000AA'], 'TURNSTILE_SECRET_KEY is one of Cloudflare'],
+    'a short Brevo webhook token, when one is set' => [['raqam.newsletter.brevo.webhook_token' => 'short'], 'BREVO_WEBHOOK_TOKEN must be set (at least 32'],
+]);

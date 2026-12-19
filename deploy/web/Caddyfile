@@ -16,6 +16,14 @@
 http://:8080 {
 	root * /app/public
 
+	# A name starting with a dot is never served, nor handed to PHP: Laravel's .htaccess, a stray .env, .git, .user.ini.
+	# Only /.well-known/ (security.txt, the password-change address) is public by design.
+	@hidden {
+		path_regexp /\.
+		not path /.well-known/*
+	}
+	respond @hidden 404
+
 	# The files this server sends itself (the panel's styles, scripts and fonts; the media while they stay on the local
 	# disk) never reach PHP, so nothing in the application can add headers to them: they get here those of PHP's answers
 	# (App\Http\Middleware\SecurityHeaders; docs/deployment-requirements.md, "The web server in front").
@@ -24,6 +32,7 @@ http://:8080 {
 		not path *.php
 	}
 	header @file {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options nosniff
 		X-Frame-Options DENY
 		Referrer-Policy strict-origin-when-cross-origin
@@ -36,6 +45,22 @@ http://:8080 {
 		path_regexp \.(svg|svgz|pdf)$
 	}
 	header @document Content-Security-Policy "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'none'"
+
+	# How long browsers and Cloudflare keep a file. A year, never asked again, for what never changes under its name:
+	# the panel's built files (Vite puts a hash of the content in each name) and the media on the local disk, whose
+	# names are random and never reused (App\Media\MediaStorage), an original and its resized copies alike. The square
+	# and share crops (_thumb, _og) are cut again under the same name when an editor moves the focal point
+	# (App\Models\MediaAsset): an hour. Filament's own files keep their names across versions: no long cache.
+	@immutable {
+		file
+		path_regexp ^/(build/assets/[^/]+|storage/media/.+/[0-9a-f]{40}(_(sm|md|lg|xl))?\.[a-z0-9]+)$
+	}
+	header @immutable Cache-Control "public, max-age=31536000, immutable"
+	@crops {
+		file
+		path_regexp ^/storage/media/.+/[0-9a-f]{40}_(thumb|og)\.[a-z0-9]+$
+	}
+	header @crops Cache-Control "public, max-age=3600"
 
 	php_fastcgi {$PHP_UPSTREAM} {
 		root /app/public
