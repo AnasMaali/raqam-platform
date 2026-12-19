@@ -110,15 +110,17 @@ test.describe("the check before the page", () => {
     for (const path of ["/og/default.png", "/brand/logo-512.png", "/icon.svg"]) expect((await request.get(path)).status(), path).toBe(200);
   });
 
-  test("a platform that does not answer: the visitor is told so within seconds, and search engines keep away", async ({ request }) => {
+  test("a platform that does not answer: the visitor is told so within seconds, and search engines keep away", async ({ page }) => {
     const started = Date.now();
-    const response = await request.get(`/news/900504/x-${Date.now()}`, { maxRedirects: 0, timeout: 60_000 });
-    const html = await response.text();
+    const response = (await page.goto(`/news/900504/x-${Date.now()}`, { timeout: 60_000 }))!;
 
+    // The site's error page (app/error.tsx), with an error status: a search engine comes back later, and no cache
+    // (Cloudflare's or the site's) keeps it.
+    expect(response.status()).toBe(500);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("تعذّر تحميل الصفحة الآن");
+    await expect(page.getByRole("button", { name: "حاول مرة أخرى" })).toBeVisible();
     expect(Date.now() - started).toBeLessThan(15_000);
-    expect(response.status()).toBe(200);
-    expect(html).toContain("تعذّر تحميل المادة الآن");
-    expect(html).toMatch(/<meta name="robots" content="noindex/);
+    expect(await response.text()).toMatch(/<meta name="robots" content="noindex/);
     expect(response.headers()["cache-control"]).toContain("no-store");
   });
 

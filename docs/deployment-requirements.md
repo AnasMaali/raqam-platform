@@ -324,9 +324,11 @@ check answer '<one name from App\Seo\CrawlerAgents::ANSWER>'
 Without a rule, Cloudflare keeps none of the site's pages: every visit reaches the server. At 30 visitors a second
 the rehearsal's server answered everything, at 50 it did not (QA-11, finding 14). The site already says how long a
 page may be kept by a shared cache: `Cache-Control: s-maxage=90` on the home page and the 404 page, `s-maxage=60` on
-lists, an article once rendered and the other pages, `no-store` on what must be fresh every time (`/news`, an
-article's first render, everything under `/api/`). A Cache Rule makes Cloudflare honour it; the back end then purges
-each changed page from Cloudflare's cache as soon as the site has refreshed it.
+an article and `/news` from the visit that first renders them, and on the other lists and pages (some answer
+`no-store` on that first visit only). `no-store` stays on what is rendered for every visit: the section pages
+(`/podcast`, `/video`, … read their query), one video or playlist, the search, and everything under `/api/`. A Cache
+Rule makes Cloudflare honour it; the back end then purges each changed page from Cloudflare's cache as soon as the site
+has refreshed it.
 
 **The rule** (the zone → Caching → Cache Rules → Create rule), one per environment:
 
