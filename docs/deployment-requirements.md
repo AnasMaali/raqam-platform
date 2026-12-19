@@ -250,6 +250,8 @@ uid 10443 is the edge's user inside its container, and nothing else's on the ser
 - The redirect of the other site host to `SITE_URL`, the rate limits and the features that must stay off are in "The
   website: its address and content security policy" above; the media's headers in "The web server in front".
 - **Bots and crawlers:** below, "Cloudflare and the crawlers".
+- **The site's pages in Cloudflare's cache:** below, "Cloudflare's cache of the site's pages" (off until checked on
+  staging).
 
 ### Cloudflare and the crawlers
 
@@ -316,6 +318,64 @@ check answer '<one name from App\Seo\CrawlerAgents::ANSWER>'
 - In Cloudflare: **AI Crawl Control → Robots.txt** shows status 200 for each host; **AI Crawl Control → Crawlers** shows
   the actions above; **Security → Events** (or Analytics), filtered on verified bots and on the answer engines' user
   agents, shows no block and no challenge on the website's host.
+
+### Cloudflare's cache of the site's pages (off until checked on staging)
+
+Without a rule, Cloudflare keeps none of the site's pages: every visit reaches the server. At 30 visitors a second
+the rehearsal's server answered everything, at 50 it did not (QA-11, finding 14). The site already says how long a
+page may be kept by a shared cache: `Cache-Control: s-maxage=90` on the home page and the 404 page, `s-maxage=60` on
+lists, an article once rendered and the other pages, `no-store` on what must be fresh every time (`/news`, an
+article's first render, everything under `/api/`). A Cache Rule makes Cloudflare honour it; the back end then purges
+each changed page from Cloudflare's cache as soon as the site has refreshed it.
+
+**The rule** (the zone → Caching → Cache Rules → Create rule), one per environment:
+
+- **Name:** `Site pages: the site's s-maxage`.
+- **When incoming requests match** (custom filter expression), production:
+  `(http.host eq "<production site host>" and not starts_with(http.request.uri.path, "/api/") and not http.request.uri.query contains "_rsc=")`
+- **Cache eligibility:** Eligible for cache. **Edge TTL:** "Use cache-control header if present, bypass cache if not".
+  **Browser TTL:** "Respect origin TTL". **Cache key:** unchanged (the query string stays in it: `?page=2` is another
+  page). Nothing else.
+- Why the two exclusions: `/api/` holds the site's forms, statistics and webhook; `?_rsc=` is the data the site's
+  pages fetch when a visitor moves between them, kept under addresses whose `_rsc` value Next computes, which a purge
+  by address cannot name. Only whole pages are kept, and every one of them can be purged.
+- With `s-maxage`, Cloudflare never serves a stale copy: once it expires, the next visitor waits for the site
+  (Cloudflare, "Revalidation"). The site's own `stale-while-revalidate` is for the site's cache, not Cloudflare's.
+
+**Staging has a password** (basic auth at the edge), and a shared cache may keep an answer to a request that carried
+a password when that answer has `s-maxage`, then give it to anyone. Staging's rule therefore takes only requests that
+also carry a check header with a long random value (from the password manager, staging's own):
+`(http.host eq "<staging site host>" and any(http.request.headers["x-raqam-cache-check"][*] eq "<value>") and not starts_with(http.request.uri.path, "/api/") and not http.request.uri.query contains "_rsc=")`.
+A visitor without the header is never served from Cloudflare's cache and meets the password; a copy kept for a
+checked request is served only to requests with the header.
+
+**The purge.** The back end purges by URL, after each webhook the site has accepted (`App\Seo\EdgeCache`, the job
+`PurgeEdgeCache`): the addresses the webhook names (a post: its address, the home page and its old addresses that now
+redirect to it; a page, a service, the currencies: their own). At most 100 addresses a request, Cloudflare's limit
+below Enterprise (Free: 800 addresses a second). A busy or unreachable Cloudflare is tried again; a refused token
+raises an alert in the panel's bell. Not purged by address, so kept up to their `s-maxage` (60 to 90 s) after a change:
+what is on every page (menus, ads, the site's settings), lists that show a changed post (a category, a tag, an
+author), and the dashboard's "refresh the site". Settings, in each environment's `backend.env` (both, or nothing is
+purged):
+
+- `CLOUDFLARE_ZONE_ID`: the zone's id (the zone → Overview → API → Zone ID).
+- `CLOUDFLARE_PURGE_TOKEN`: an API token (My Profile → API Tokens → Create Custom Token) with one permission, Zone →
+  Cache Purge → Purge, on that zone only. One token per environment.
+
+**Switching it on, staging first:**
+
+1. Staging: set the two values in `backend.env` and `deploy/release.sh staging <tag>`; make staging's rule.
+2. Twice: `curl -s -o /dev/null -D - -u '<user>:<password>' -H 'X-Raqam-Cache-Check: <value>' https://<staging site host>/`.
+   The second answer carries `cf-cache-status: HIT` and an `age`. Without the header: no `HIT`; without the password:
+   401.
+3. Edit a published article in staging's panel and save. The same request on its address answers `cf-cache-status:
+   MISS` within seconds, with the change; the panel's bell has no alert from the purge.
+4. `curl -s -o /dev/null -D - -u … -H 'X-Raqam-Cache-Check: <value>' -H 'RSC: 1' 'https://<staging site host>/?_rsc=x'`,
+   twice: never `HIT`.
+5. Production: the two values in its `backend.env`, a release, production's rule; steps 2 to 4 without the password
+   and the check header.
+
+Taking it off: disable the rule (the purge alone does nothing harmful; empty the two values to stop it).
 
 ### The firewall
 
